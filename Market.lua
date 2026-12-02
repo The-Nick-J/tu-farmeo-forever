@@ -1,0 +1,212 @@
+local _, addon = ...
+local market = { revision = 0 }
+addon.market = market
+local lootNames = addon.lootNames
+
+local name = "TuFarmeoForever"
+local copperPerGold = 10000
+local auctionCommissionDivisor = 20
+local maxAuctionAge = 3
+local requestedItems, cache, itemRevisions = {}, {}, {}
+market.auctionRevision = 0
+local diagnostic
+
+local function plain(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+local function auctionAPI()
+    local addon = _G.Auctionator
+    return addon and addon.API and addon.API.v1
+end
+
+local function auctionCall(method, argument)
+    local api = auctionAPI()
+    if not (api and api[method]) then return end
+    local ok, result = pcall(api[method], name, argument)
+    if ok then return plain(result) end
+    if diagnostic then diagnostic("Auctionator", result) end
+end
+
+function market.netAuctionCopper(gross)
+    return gross - math.ceil(gross / auctionCommissionDivisor)
+end
+
+local function freshPrice(suffix, item)
+    local price = auctionCall("GetAuctionPriceBy" .. suffix, item)
+    if type(price) ~= "number" or price <= 0 or price >= math.huge or price ~= price then return end
+    local api = auctionAPI()
+    if api["GetAuctionAgeBy" .. suffix] then
+        local age = auctionCall("GetAuctionAgeBy" .. suffix, item)
+        if type(age) ~= "number" or age < 0 or age > maxAuctionAge or age ~= age then return end
+    end
+    return market.netAuctionCopper(price)
+end
+
+local function itemInfo(item)
+    local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local info = getInfo and {getInfo(item.link or item.id)} or {}
+    local itemName = plain(info[1])
+    if not itemName and C_Item and C_Item.RequestLoadItemDataByID and not requestedItems[item.id] then
+        requestedItems[item.id] = true
+        C_Item.RequestLoadItemDataByID(item.id)
+    end
+    return itemName, plain(info[11]), plain(info[3]), plain(info[14])
+end
+
+local function isTradeable(quality, bindType, fallback)
+    local pickup = Enum and Enum.ItemBind and Enum.ItemBind.OnAcquire or 1
+    local quest = Enum and Enum.ItemBind and Enum.ItemBind.Quest or 4
+    if type(quality) ~= "number" or type(bindType) ~= "number" then return fallback end
+    return quality > 0 and bindType ~= pickup and bindType ~= quest
+end
+
+local function itemValue(item, sampleVendor)
+    local itemName, vendor, quality, bindType = itemInfo(item)
+    if type(vendor) ~= "number" then vendor = sampleVendor end
+    local auction
+    if not item.vendorOnly and isTradeable(quality, bindType, item.tradeable == true) then
+        if item.link then
+            auction = freshPrice("ItemLink", item.link)
+        else
+            auction = freshPrice("ItemID", item.id)
+        end
+    end
+    if auction and auction > (vendor or 0) then return auction, true, itemName end
+    return vendor, false, itemName
+end
+
+function market.sessionQuote(item)
+    local name, vendor, quality, bindType = itemInfo(item)
+    local quote = { tradeable = isTradeable(quality, bindType, false), auctionStatus = "unavailable" }
+    if type(vendor) == "number" and vendor >= 0 and vendor < math.huge then
+        quote.vendorUnitCopper = vendor
+    end
+    if not name then
+        quote.auctionStatus = "item_pending"
+        return quote
+    end
+    local api = auctionAPI()
+    if not (api and api.GetAuctionPriceByItemLink and api.GetAuctionAgeByItemLink and api.IsAuctionDataExactByItemLink) then
+        return quote
+    end
+    -- The link API can fall back to a generic item price. Require Auctionator's exact-data check.
+    if auctionCall("IsAuctionDataExactByItemLink", item.link) ~= true then
+        quote.auctionStatus = "no_exact_price"
+        return quote
+    end
+    local price = auctionCall("GetAuctionPriceByItemLink", item.link)
+    local age = auctionCall("GetAuctionAgeByItemLink", item.link)
+    if type(age) == "number" and age >= 0 and age < math.huge then quote.auctionAgeDays = age end
+    if type(price) ~= "number" or price <= 0 or price >= math.huge or price % 1 ~= 0 then
+        quote.auctionStatus = "no_price"
+    elseif not quote.auctionAgeDays or quote.auctionAgeDays > maxAuctionAge then
+        quote.auctionStatus = "not_current"
+    else
+        quote.auctionUnitCopper, quote.auctionStatus = price, "current"
+    end
+    return quote
+end
+
+local function scanShortcut()
+    local parent = _G.AuctionHouseFrame
+    if not parent or market.scanButton then return end
+    local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    button:SetSize(182, 20)
+    button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -32, -2)
+    button:SetText("Escanear con Auctionator")
+    button:SetScript("OnClick", function()
+        if not auctionAPI() then
+            print("Tu Farmeo Forever: Auctionator no está disponible.")
+            return
+        end
+        local tab = _G.AuctionatorTabs_Auctionator
+        -- In Auctionator 352 the tab click only opens the native UI. The user starts the scan there.
+        if tab and type(tab.Click) == "function" then pcall(tab.Click, tab) end
+        local native = _G.AuctionatorConfigFrame and _G.AuctionatorConfigFrame.ScanButton
+        local label = native and native.GetText and native:GetText() or "Escaneo completo"
+        print(("Tu Farmeo Forever: en la pestaña Auctionator, pulsa %q."):format(label))
+    end)
+    market.scanButton = button
+end
+
+local function profile(spot)
+    local localProfiles = _G.TuFarmeoForeverLocalMarket
+    return localProfiles and localProfiles[spot.id] or spot.market
+end
+
+function market.init(report)
+    diagnostic = report
+    local events = CreateFrame("Frame")
+    events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    events:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+    events:RegisterEvent("AUCTION_HOUSE_SHOW")
+    events:SetScript("OnEvent", function(_, event, id, success)
+        if event == "AUCTION_HOUSE_SHOW" then
+            scanShortcut()
+        elseif plain(id) and requestedItems[id] == true and plain(success) then
+            requestedItems[id] = "loaded"
+            itemRevisions[id] = (itemRevisions[id] or 0) + 1
+            cache = {}
+            market.revision = market.revision + 1
+        end
+    end)
+    local api = auctionAPI()
+    if api and api.RegisterForDBUpdate then auctionCall("RegisterForDBUpdate", market.invalidate) end
+end
+
+function market.itemRevision(id)
+    return itemRevisions[id] or 0
+end
+
+function market.invalidate()
+    cache = {}
+    market.auctionRevision = market.auctionRevision + 1
+    market.revision = market.revision + 1
+end
+
+function market.auctionatorAvailable()
+    local api = auctionAPI()
+    return api and type(api.GetAuctionPriceByItemID) == "function"
+end
+
+function market.estimate(spot)
+    local profiles = _G.TuFarmeoForeverOnlineDrops
+    local classic = _G.TuFarmeoForeverClassicDrops
+    local model = profiles and profiles[spot.id] or classic and classic[spot.id]
+    local spec = profile(spot)
+    if not spec and not model then return end
+    local hit = cache[spot.id]
+    local now = GetTime()
+    if hit and now - hit.time < 10 then return hit.value end
+    local data = {vendor = 0, auction = 0, copper = 0, missing = 0, known = 0, model = model}
+    if model and type(model.pace) == "number" and model.pace > 0 and model.pace < math.huge then
+        local factor = model.pace / copperPerGold
+        data.copper = (model.coin or 0) * factor
+        for _, drop in ipairs(model.drops or {}) do
+            local price, auction = itemValue({id = drop[1], tradeable = drop[4]}, drop[3])
+            if price and price > 0 then
+                local field = auction and "auction" or "vendor"
+                data[field] = data[field] + price * drop[2] * factor
+                data.known = data.known + 1
+            else
+                data.missing = data.missing + 1
+            end
+        end
+    end
+    if data.known == 0 and spec and spec.quotes then
+        data.quotes = {}
+        for _, item in ipairs(spec.quotes) do
+            local id = lootNames.quoteID(item)
+            local price, auction, clientName = itemValue({id = id, link = item.link,
+                vendorOnly = item.vendorOnly, tradeable = item.tradeable})
+            if price and price > 0 then
+                local label = lootNames.name(id, clientName) or ("Objeto #%d · nombre esMX pendiente"):format(id)
+                data.quotes[#data.quotes + 1] = {name = label, price = price / copperPerGold, auction = auction}
+            end
+        end
+    end
+    cache[spot.id] = {time = now, value = data}
+    return data
+end

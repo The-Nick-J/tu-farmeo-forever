@@ -1,0 +1,372 @@
+local _, addon = ...
+local session = { revision = 0 }
+addon.session = session
+
+local market = addon.market
+local active, history, formats, onReward
+local lastLineIDs, recentLines, recentIndex = {}, {}, 0
+local openedTransactions = {}
+local transactionEvents = {
+    MAIL_SHOW = "mail", MAIL_CLOSED = "mail",
+    MERCHANT_SHOW = "merchant", MERCHANT_CLOSED = "merchant",
+    TRADE_SHOW = "trade", TRADE_CLOSED = "trade",
+    AUCTION_HOUSE_SHOW = "auction", AUCTION_HOUSE_CLOSED = "auction",
+}
+local copperPerGold = 10000
+local lootEvent, moneyEvent = "CHAT_MSG_LOOT", "CHAT_MSG_MONEY"
+local moneyFormats = { "YOU_LOOT_MONEY_GUILD", "LOOT_MONEY_SPLIT_GUILD", "LOOT_MONEY_SPLIT", "YOU_LOOT_MONEY" }
+local coinTypes = { GOLD = 10000, SILVER = 100, COPPER = 1 }
+
+local function plain(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+local function escape(text)
+    return (text:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"))
+end
+
+-- Map capture order to argument order for localized formats such as %2$d ... %1$s.
+local function compile(format, prefix, coin)
+    if type(format) ~= "string" then return end
+    local parts, order = { "^" }, {}
+    local cursor, nextArgument = 1, 1
+    while true do
+        local first, last, position, kind = format:find("%%(%d+)%$([sd])", cursor)
+        local simpleFirst, simpleLast, simple = format:find("%%([sd])", cursor)
+        if simpleFirst and (not first or simpleFirst < first) then
+            first, last, position, kind = simpleFirst, simpleLast, nil, simple
+        end
+        if not first then break end
+        parts[#parts + 1] = escape(format:sub(cursor, first - 1))
+        parts[#parts + 1] = kind == "d" and "(%d+)" or (coin and "(%d+)" or "(.+)")
+        order[#order + 1] = tonumber(position) or nextArgument
+        nextArgument = nextArgument + 1
+        cursor = last + 1
+    end
+    if #order == 0 then return end
+    parts[#parts + 1] = escape(format:sub(cursor))
+    parts[#parts + 1] = prefix and "()" or "$"
+    return { pattern = table.concat(parts), order = order }
+end
+
+local function parse(format, text)
+    if not format then return end
+    local captures = { text:match(format.pattern) }
+    if captures[1] == nil then return end
+    local arguments = {}
+    for index, argument in ipairs(format.order) do
+        arguments[argument] = captures[index]
+    end
+    return arguments[1], arguments[2], captures[#format.order + 1]
+end
+
+local function cleanMoney(text)
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    return (text:gsub("|T([^:|]+)[^|]*|t", function(icon)
+        local coin = icon:lower():match("^interface[/\\]+moneyframe[/\\]+ui%-(%a+)icon$")
+        return coin and (" <" .. coin:upper() .. ">") or nil
+    end):gsub("\194\160", " "):gsub("%s+", " "))
+end
+
+local function loadFormats()
+    local result = {
+        single = compile(LOOT_ITEM_SELF),
+        stack = compile(LOOT_ITEM_SELF_MULTIPLE),
+        money = {},
+        coins = {},
+    }
+    for _, key in ipairs(moneyFormats) do
+        local format = compile(_G[key])
+        if format then result.money[#result.money + 1] = format end
+    end
+    for name, value in pairs(coinTypes) do
+        local formatsForCoin = { "%d <" .. name .. ">" }
+        local amount = _G[name .. "_AMOUNT"]
+        local texture = _G[name .. "_AMOUNT_TEXTURE"]
+        local symbol = _G[name .. "_AMOUNT_SYMBOL"]
+        if amount then formatsForCoin[#formatsForCoin + 1] = amount end
+        if texture then formatsForCoin[#formatsForCoin + 1] = texture end
+        if symbol then formatsForCoin[#formatsForCoin + 1] = "%d" .. symbol end
+        for _, format in ipairs(formatsForCoin) do
+            local compiled = compile(cleanMoney(format), true, true)
+            if compiled then result.coins[#result.coins + 1] = { format = compiled, value = value } end
+        end
+    end
+    return result
+end
+
+local function moneyValue(text)
+    text = cleanMoney(text):gsub("^%s+", "")
+    local total, seen = 0, {}
+    while text ~= "" do
+        local units, remainder, value
+        for _, coin in ipairs(formats.coins) do
+            units, _, remainder = parse(coin.format, text)
+            if units then value = coin.value; break end
+        end
+        if not value or seen[value] then return end
+        seen[value] = true
+        total = total + tonumber(units) * value
+        text = text:sub(remainder):gsub("^%s*,?%s*", "")
+    end
+    if total > 0 and total < math.huge then return total end
+end
+
+local function seenLine(event, lineID)
+    local key = event .. lineID
+    if active.lines[key] or lastLineIDs[key] then return true end
+    active.lines[key] = true
+    -- Keep recent IDs across adjacent sessions without retaining the entire client history.
+    recentIndex = recentIndex % 128 + 1
+    if recentLines[recentIndex] then lastLineIDs[recentLines[recentIndex]] = nil end
+    recentLines[recentIndex], lastLineIDs[key] = key, true
+end
+
+local function skip()
+    active.skipped = active.skipped + 1
+    active.summaryChanged = true
+end
+
+local function elapsedTime(current, now)
+    now = now or GetTime()
+    local paused = current.pausedSeconds or 0
+    if current.pausedAt then paused = paused + math.max(0, now - current.pausedAt) end
+    return math.max(0, now - current.started - paused), paused
+end
+
+local function syncTransactionPause()
+    if not active then return end
+    local shouldPause = next(openedTransactions) ~= nil
+    if shouldPause and not active.pausedAt then
+        active.pausedAt = GetTime()
+    elseif not shouldPause and active.pausedAt then
+        active.pausedSeconds = (active.pausedSeconds or 0) + math.max(0, GetTime() - active.pausedAt)
+        active.pausedAt = nil
+    end
+end
+
+local function quoteItem(item, force)
+    local itemRevision, auctionRevision = market.itemRevision(item.id), market.auctionRevision
+    if force or item.auctionRevision ~= auctionRevision or item.itemRevision ~= itemRevision then
+        item.quote = market.sessionQuote(item)
+        item.auctionRevision, item.itemRevision = auctionRevision, itemRevision
+    end
+    return item.quote
+end
+
+local function lootValue(quote, units)
+    local gross = quote.auctionUnitCopper and units * quote.auctionUnitCopper
+    local net = gross and market.netAuctionCopper(gross)
+    local vendor = quote.vendorUnitCopper and units * quote.vendorUnitCopper
+    if net and quote.tradeable and net > (vendor or 0) then
+        return net, "Auctionator", gross, net, vendor
+    elseif vendor and vendor > 0 then
+        return vendor, "vendedor", gross, net, vendor
+    end
+    return 0, "sin valor", gross, net, vendor
+end
+
+local function isExceptional(samples, value, minimum, index)
+    if value <= 0 then return false, index end
+    local special = false
+    if #samples >= 6 then
+        local ordered = {}
+        for i, sample in ipairs(samples) do ordered[i] = sample end
+        table.sort(ordered)
+        local middle = math.floor((#ordered + 1) / 2)
+        local median = (ordered[middle] + ordered[math.floor(#ordered / 2) + 1]) / 2
+        special = value >= math.max(2 * median, median + minimum)
+    end
+    index = index % 12 + 1
+    samples[index] = value
+    return special, index
+end
+
+local function flushReward(current, notify)
+    local batch = current.batch
+    if not batch then return end
+    current.batch = nil
+    local value = batch.coins
+    for key, units in pairs(batch.items) do
+        value = value + lootValue(quoteItem(current.items[key]), units)
+    end
+    local special, coinsSpecial
+    special, current.valueIndex = isExceptional(current.values, value, 500, current.valueIndex)
+    coinsSpecial, current.coinIndex = isExceptional(current.coinValues, batch.coins, 200, current.coinIndex)
+    current.bestReward = math.max(current.bestReward, value)
+    current.streak = current.lastPickup and batch.time - current.lastPickup <= 7 and current.streak + 1 or 1
+    current.lastPickup = batch.time
+    if notify then onReward(value, batch.coins, current.streak, special, coinsSpecial) end
+end
+
+local function recordReward(copper, itemKey, units)
+    if not onReward then return end
+    local current = active
+    local batch = current.batch
+    if not batch then
+        batch = {coins = 0, items = {}, time = GetTime()}
+        current.batch = batch
+        C_Timer.After(.28, function()
+            if active == current and current.batch == batch then flushReward(current, true) end
+        end)
+    end
+    if itemKey then
+        batch.items[itemKey] = (batch.items[itemKey] or 0) + units
+    else
+        batch.coins = batch.coins + copper
+    end
+end
+
+local function addLoot(text, lineID, trusted)
+    local link, units = parse(formats.stack, text)
+    if not link then link, units = parse(formats.single, text), 1 end
+    if not link or lineID and seenLine(lootEvent, lineID) then return end
+    local itemString = link:match("|H(item:%d+[^|]*)|h[^|]*|h|r$")
+        or link:match("|H(item:%d+[^|]*)|h[^|]*|h$")
+    local id = itemString and tonumber(itemString:match("^item:(%d+)"))
+    units = tonumber(units)
+    if not id or id <= 0 or id >= math.huge or not units or units <= 0 or units >= math.huge then
+        if link:find("|Hitem:", 1, true) then skip() end
+        return
+    end
+    if not trusted then skip(); return end
+    local item = active.items[itemString]
+    if item then
+        item.quantity = item.quantity + units
+    else
+        active.items[itemString] = { id = id, link = link, quantity = units }
+    end
+    active.changed = true
+    recordReward(nil, itemString, units)
+end
+
+local function addMoney(text, lineID, trusted)
+    for _, format in ipairs(formats.money) do
+        local amount = parse(format, text)
+        if amount then
+            if lineID and seenLine(moneyEvent, lineID) then return end
+            local copper = trusted and moneyValue(amount)
+            if not copper then skip(); return end
+            active.coins = active.coins + copper
+            active.summaryChanged = true
+            recordReward(copper)
+            return
+        end
+    end
+end
+
+function session.start(spotID)
+    if active then return end
+    active = { spotID = spotID, started = GetTime(), coins = 0, items = {}, lines = {},
+        changed = true, skipped = 0, bestReward = 0, streak = 0,
+        pausedSeconds = 0,
+        values = {}, coinValues = {}, valueIndex = 0, coinIndex = 0,
+        available = formats.single ~= nil and formats.stack ~= nil
+            and #formats.money > 0 and #formats.coins > 0 and session.eventsAvailable }
+    syncTransactionPause()
+end
+
+function session.running()
+    return active ~= nil
+end
+
+local function totals(snapshot)
+    local result = { coins = active.coins, vendor = 0, auction = 0, missing = 0, noAuction = 0, quantity = 0,
+        skipped = active.skipped, available = active.available }
+    if snapshot then result.loot = {} end
+    for key, item in pairs(active.items) do
+        local quote, units = quoteItem(item, snapshot), item.quantity
+        local value, source, gross, net, vendor = lootValue(quote, units)
+        if source == "Auctionator" then
+            result.auction = result.auction + value
+        elseif source == "vendedor" then
+            result.vendor = result.vendor + value
+        else
+            result.missing = result.missing + units
+        end
+        if not gross then result.noAuction = result.noAuction + units end
+        result.quantity = result.quantity + units
+        if snapshot then
+            result.loot[key] = {
+                itemID = item.id, link = item.link, quantity = units, source = source,
+                auctionSource = gross and "Auctionator" or nil, auctionStatus = quote.auctionStatus,
+                auctionAgeDays = quote.auctionAgeDays, auctionUnitCopper = quote.auctionUnitCopper,
+                auctionGrossCopper = gross, auctionNetCopper = net,
+                vendorUnitCopper = quote.vendorUnitCopper, vendorTotalCopper = vendor,
+                totalCopper = source == "Auctionator" and net or (vendor or 0),
+            }
+        end
+    end
+    return result
+end
+
+function session.live()
+    if not active then return end
+    local revision = market.revision
+    if active.changed or active.revision ~= revision then
+        active.totals = totals(false)
+        active.revision, active.changed, active.summaryChanged = revision, false, false
+    elseif active.summaryChanged then
+        active.totals.coins, active.totals.skipped = active.coins, active.skipped
+        active.summaryChanged = false
+    end
+    local elapsed = elapsedTime(active)
+    return active.totals, elapsed, active.pausedAt ~= nil
+end
+
+function session.stop()
+    if not active then return end
+    flushReward(active, false)
+    local revision = market.revision
+    local final = totals(true)
+    if revision ~= market.revision then final = totals(true) end
+    local duration, pausedDuration = elapsedTime(active)
+    local entry = {
+        capture = "loot", seconds = math.max(1, math.floor(duration + .5)),
+        pausedSeconds = math.floor(pausedDuration + .5),
+        capturedAt = GetServerTime and GetServerTime() or nil,
+        direct = (final.coins + final.vendor) / copperPerGold, auction = final.auction / copperPerGold,
+        coinsCopper = final.coins, vendorCopper = final.vendor, auctionNetCopper = final.auction,
+        loot = final.loot, lootQuantity = final.quantity, unvaluedQuantity = final.missing,
+        noAuctionQuantity = final.noAuction, skipped = final.skipped, captureAvailable = final.available,
+        bestRewardCopper = active.bestReward > 0 and active.bestReward or nil,
+    }
+    local spotID = active.spotID
+    history[spotID] = history[spotID] or {}
+    table.insert(history[spotID], entry)
+    session.revision = session.revision + 1
+    active = nil
+    return entry
+end
+
+function session.init(sessions, guard, reward)
+    history, formats, onReward = sessions, loadFormats(), reward and guard("Aviso de botín", reward)
+    local events = CreateFrame("Frame")
+    local lootOK, lootRegistered = pcall(events.RegisterEvent, events, lootEvent)
+    local moneyOK, moneyRegistered = pcall(events.RegisterEvent, events, moneyEvent)
+    session.eventsAvailable = lootOK and lootRegistered ~= false and moneyOK and moneyRegistered ~= false
+    events:RegisterEvent("PLAYER_LOGOUT")
+    for event in pairs(transactionEvents) do events:RegisterEvent(event) end
+    events:SetScript("OnEvent", guard("Sesión", function(_, event, text, ...)
+        local transaction = transactionEvents[event]
+        if transaction then
+            openedTransactions[transaction] = event:sub(-7) ~= "_CLOSED" and true or nil
+            syncTransactionPause()
+            return
+        end
+        if not active then return end
+        if event == "PLAYER_LOGOUT" then session.stop(); return end
+        text = plain(text)
+        local lineID = plain(select(10, ...))
+        local validID = type(lineID) == "number" and lineID > 0 and lineID < math.huge
+        lineID = validID and lineID or nil
+        if type(text) ~= "string" then
+            if not lineID or not seenLine(event, lineID) then skip() end
+            return
+        end
+        local trusted = validID and next(openedTransactions) == nil
+        if event == lootEvent then addLoot(text, lineID, trusted)
+        elseif event == moneyEvent then addMoney(text, lineID, trusted) end
+    end))
+end

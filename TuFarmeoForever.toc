@@ -1,9 +1,16 @@
 ## Interface: 16001
 ## Title: Tu Farmeo Forever
 ## Notes: Zonas de farmeo y sesiones locales.
-## Version: 0.1.4-alpha
-## OptionalDeps: OpenMap
+## Version: 0.2.8-beta.1
+## OptionalDeps: OpenMap, TuFarmeoForeverLocal, Auctionator
 ## SavedVariables: TuFarmeoForeverDB
 
 Spots.lua
+LootNames.lua
+EnemyNames.lua
+Catalog.lua
+Market.lua
+Session.lua
+Hover.lua
+Navigation.lua
 Core.lua

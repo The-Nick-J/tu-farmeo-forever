@@ -1,9 +1,33 @@
 local _, addon = ...
-local spots = addon.spots
-local db, selected, started, pending
+local spots
+local showTop, addMinimapButton, showHelp, minimapReady
+local catalog, market, hover = addon.catalog, addon.market, addon.hover
+local db, selected
+local session = addon.session
+
+local function playerCharacter()
+    local character = UnitGUID and UnitGUID("player")
+    if issecretvalue and issecretvalue(character) then return end
+    return character
+end
 local gold = {1, .78, .42}
-local function panel(parent, w, h)
-    local frame = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+local lastError = {}
+local function report(area, err)
+    local now = GetTime()
+    if lastError[area] and now - lastError[area] < 15 then return end
+    lastError[area] = now
+    print(("|cffff7755Tu Farmeo Forever [%s]|r %s"):format(area, tostring(err)))
+end
+
+local function guard(area, fn)
+    return function(...)
+        local ok, result = pcall(fn, ...)
+        if ok then return result end
+        report(area, result)
+    end
+end
+local function panel(parent, w, h, name)
+    local frame = CreateFrame("Frame", name, parent, "BackdropTemplate")
     frame:SetSize(w, h)
     frame:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8X8",
@@ -16,19 +40,27 @@ local function panel(parent, w, h)
 end
 
 local function rate(spot)
-    local seconds, direct, auction = 0, 0, 0
+    local seconds, direct, auction, measured, partial = 0, 0, 0, 0, 0
     local sessions = db.sessions[spot.id] or {}
     for _, entry in ipairs(sessions) do
-        seconds = seconds + entry.seconds
-        direct = direct + entry.direct
-        auction = auction + entry.auction
+        if entry.manual ~= false then
+            seconds = seconds + entry.seconds
+            direct = direct + entry.direct
+            auction = auction + entry.auction
+            measured = measured + 1
+            if entry.capture == "loot" and (not entry.captureAvailable or entry.skipped > 0 or entry.unvaluedQuantity > 0) then
+                partial = partial + 1
+            end
+        end
     end
-    if seconds == 0 then return "Sin medir" end
+    if seconds == 0 then return "Sin medición personal", nil end
     local result = ("%.2f oro/h directo y vendedor"):format(direct * 3600 / seconds)
     if auction > 0 then
         result = result .. ("\n%.2f oro/h con AH estimada"):format((direct + auction) * 3600 / seconds)
     end
-    return result .. ("\n%d sesiones · %.1f min"):format(#sessions, seconds / 60)
+    local summary = ("\n%d sesiones · %.1f min"):format(measured, seconds / 60)
+    if partial > 0 then summary = summary .. (" · %d parciales"):format(partial) end
+    return result .. summary, (direct + auction) * 3600 / seconds
 end
 
 local function makeLabel(parent, font, x, y, width)
@@ -44,88 +76,301 @@ local function button(parent, title, width, x, y, callback)
     b:SetSize(width, 24)
     b:SetPoint("BOTTOMLEFT", x, y)
     b:SetText(title)
-    b:SetScript("OnClick", callback)
+    b:SetScript("OnClick", guard(title, callback))
     return b
 end
 
-local hud, title, details, stats, timer, startButton, nextButton, editor
+local hud, title, zoneLabel, details, timeValue, moneyValue, status, startButton, detailsButton
+local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout
+local showSearch, openSpotMap
+local detailsOpen, hudTicker = false, nil
+local lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, personalSummary
+local function setTextIfChanged(label, text)
+    if label:GetText() == text then return false end
+    label:SetText(text)
+    return true
+end
+
+
+local reward, rewardCaption, rewardValue, rewardCoin, rewardGlow, motion, metricsBackground, savedStyle
+local rewardParticles = {}
+local rewardPillars = {}
+local displayedCopper, rewardSerial = nil, 0
+local nextRewardSoundAt = 0
+local function coinText(copper, size, compact)
+    local format = "%d |TInterface\\MoneyFrame\\UI-%sIcon:%d:%d|t"
+    local gold = math.floor(copper / 10000)
+    local silver = math.floor(copper / 100) % 100
+    if not compact then
+        return format:format(gold, "Gold", size, size) .. "  " .. ("%02d |TInterface\\MoneyFrame\\UI-SilverIcon:%d:%d|t"):format(silver, size, size)
+    end
+    local parts = {}
+    if gold > 0 then parts[#parts + 1] = format:format(gold, "Gold", size, size) end
+    if silver > 0 then parts[#parts + 1] = format:format(silver, "Silver", size, size) end
+    if copper % 100 > 0 or #parts == 0 then parts[#parts + 1] = format:format(copper % 100, "Copper", size, size) end
+    return table.concat(parts, "  ")
+end
+
+local function displayCoins(copper)
+    if copper == displayedCopper then return end
+    displayedCopper = copper
+    setTextIfChanged(moneyValue, coinText(copper, 16))
+end
+
+local function playRewardSound(highlighted, force)
+    if db.rewardSound == false and not force then return false end
+    local volume = math.max(0, math.min(100, math.floor((db.rewardVolume or 80) + .5)))
+    if volume == 0 then return false end
+    local now = GetTime()
+    if not force and now < nextRewardSoundAt then return false end
+    nextRewardSoundAt = now + (highlighted and 2.25 or 1.05)
+    local sound = highlighted and "CoinShower" or "CoinDrop"
+    local soundPath = ("Interface\\AddOns\\TuFarmeoForever\\Sounds\\Survivor%s_v2_%02d.wav"):format(sound, volume)
+    local ok, played = PlaySoundFile and pcall(PlaySoundFile, soundPath, "Master")
+    if ok and played ~= false then return true end
+    local sounds = SOUNDKIT or {}
+    local soundID = (highlighted and sounds.UI_EPICLOOT_TOAST)
+        or sounds.LOOT_WINDOW_COIN_SOUND or 120
+    if PlaySound then
+        ok, played = pcall(PlaySound, soundID, "SFX")
+        if ok and played ~= false then return true end
+    end
+    report("Sonido de botín", played or "No se pudo cargar el sonido del addon ni el sonido de respaldo de WoW.")
+    return false
+end
+
+local function clearReward()
+    rewardSerial = rewardSerial + 1
+    if motion then motion:Cancel(); motion = nil end
+    if reward then reward:Hide() end
+    for _, particle in ipairs(rewardParticles) do particle.texture:Hide() end
+    for _, pillar in ipairs(rewardPillars) do pillar:Hide() end
+end
+
+local function showReward(value, coins, streak, special, coinsSpecial)
+    local highlighted = special or coinsSpecial or streak >= 3
+    playRewardSound(highlighted)
+    if not hud:IsShown() or db.rewardEffects == false then return end
+    local total = session.live()
+    if not total then return end
+    clearReward()
+    local serial = rewardSerial
+    local label = coinsSpecial and "¡MONEDAS EXTRA!" or (special and "¡BOTÍN DESTACADO!" or "BOTÍN")
+    if streak >= 5 then label = ("¡COMBO ×%d!"):format(streak)
+    elseif streak >= 3 then label = ("RACHA ×%d"):format(streak) end
+    rewardCaption:SetText(label)
+    local amount = coinsSpecial and coins or value
+    rewardValue:SetText(amount > 0 and ("+" .. coinText(amount, 16, true)) or "Objeto recogido")
+    if highlighted then
+        rewardCaption:SetTextColor(1, .84, .30)
+        rewardValue:SetTextColor(1, .96, .71)
+        rewardGlow:Show()
+        for _, pillar in ipairs(rewardPillars) do pillar:Show() end
+    else
+        rewardCaption:SetTextColor(1, .75, .22)
+        rewardValue:SetTextColor(1, .91, .55)
+        rewardGlow:Hide()
+        for _, pillar in ipairs(rewardPillars) do pillar:Hide() end
+    end
+    rewardCaption:SetShadowColor(.14, .06, 0, 1)
+    rewardCaption:SetShadowOffset(1, -1)
+    rewardValue:SetShadowColor(.14, .06, 0, 1)
+    rewardValue:SetShadowOffset(1, -1)
+    local function position(offset)
+        reward:ClearAllPoints()
+        reward:SetPoint("BOTTOM", hud, "TOP", 0, offset)
+    end
+    position(2)
+    rewardCoin:SetSize(highlighted and 38 or 30, highlighted and 38 or 30)
+    reward:SetScale(highlighted and .82 or .92)
+    reward:SetAlpha(.55)
+    reward:Show()
+    if highlighted then
+        for index, particle in ipairs(rewardParticles) do
+            particle.x, particle.y = 0, 8 + (index % 3) * 7
+            particle.vx = ((index % 5) - 2) * 24
+            particle.vy = 85 + (index % 4) * 18
+            particle.age, particle.bounces = 0, 0
+            particle.delay = (index - 1) * .035
+            particle.floor = -23 + (index % 3) * 5
+            particle.texture:SetSize(17 + (index % 3) * 2, 17 + (index % 3) * 2)
+            particle.texture:SetVertexColor(1, .76 + (index % 2) * .20, .22 + (index % 3) * .13)
+            particle.texture:Show()
+        end
+    end
+    local target = total.coins + total.vendor + total.auction
+    local from = math.min(displayedCopper or 0, target)
+    local step = 0
+    local steps = highlighted and 30 or 12
+    motion = C_Timer.NewTicker(.05, guard("Animación de botín", function()
+        if rewardSerial ~= serial then return end
+        step = step + 1
+        local fraction = 1 - (1 - step / steps) ^ 2
+        position(2 + math.floor(10 * fraction))
+        reward:SetAlpha(.7 + .30 * math.min(1, fraction * 1.5))
+        local pulse = math.sin(math.pi * step / steps)
+        local iconSize = (highlighted and 38 or 30) + (highlighted and 17 or 10) * pulse
+        rewardCoin:SetSize(iconSize, iconSize)
+        reward:SetScale((highlighted and .82 or .92) + (highlighted and .22 or .08) * fraction)
+        if highlighted then
+            rewardGlow:SetSize(76 + 28 * pulse, 76 + 28 * pulse)
+            rewardGlow:SetAlpha(.35 + .45 * pulse)
+            for index, pillar in ipairs(rewardPillars) do
+                pillar:SetAlpha((.16 + .30 * pulse) * (1 - fraction * .45))
+                pillar:SetHeight(28 + ((index * 13) % 28) + 18 * pulse)
+            end
+        end
+        displayCoins(math.floor(from + (target - from) * fraction + .5))
+        if highlighted then
+            for _, particle in ipairs(rewardParticles) do
+                particle.age = particle.age + .05
+                local age = particle.age - particle.delay
+                if age <= 0 then
+                    particle.texture:Hide()
+                elseif age < 1.25 then
+                    particle.vy = particle.vy - 360 * .05
+                    particle.x = particle.x + particle.vx * .05
+                    particle.y = particle.y + particle.vy * .05
+                    if particle.y < particle.floor then
+                        particle.y = particle.floor
+                        if particle.bounces < 2 then
+                            particle.vy = math.abs(particle.vy) * .42
+                            particle.vx = particle.vx * .68
+                            particle.bounces = particle.bounces + 1
+                        else
+                            particle.vy = 0
+                        end
+                    end
+                    particle.texture:ClearAllPoints()
+                    particle.texture:SetPoint("CENTER", rewardCoin, "CENTER", particle.x, particle.y)
+                    particle.texture:SetAlpha(math.max(0, 1 - math.max(0, age - .72) / .53))
+                    particle.texture:Show()
+                else
+                    particle.texture:Hide()
+                end
+            end
+        end
+        if step == steps then
+            motion = nil
+            lastTotal = nil
+            for _, particle in ipairs(rewardParticles) do particle.texture:Hide() end
+            for _, pillar in ipairs(rewardPillars) do pillar:Hide() end
+        end
+    end), steps)
+    C_Timer.After(highlighted and 2.6 or 1.25, function()
+        if rewardSerial == serial then reward:Hide() end
+    end)
+end
+
+local function refreshTimer(force)
+    local total, elapsed, paused = session.live()
+    local saved = false
+    local spot = spots[selected]
+    if not total then
+        local entries = db.sessions[spot.id]
+        local entry = entries and entries[#entries]
+        if entry and entry.capture == "loot" then
+            elapsed, saved = entry.seconds, true
+            total = { coins = entry.coinsCopper, vendor = entry.vendorCopper, auction = entry.auctionNetCopper,
+                missing = entry.unvaluedQuantity, quantity = entry.lootQuantity,
+                available = entry.captureAvailable, skipped = entry.skipped, best = entry.bestRewardCopper }
+        end
+    end
+    local seconds = math.floor(elapsed or 0)
+    local coins, skipped = total and total.coins, total and total.skipped
+    if not force and seconds == lastSeconds and total == lastTotal and coins == lastCoins
+        and skipped == lastSkipped and paused == lastPaused then return end
+    lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused = seconds, total, coins, skipped, paused
+    local copper = total and total.coins + total.vendor + total.auction or 0
+    setTextIfChanged(timeValue, ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
+    if not motion then displayCoins(copper) end
+    local partial = total and (not total.available or total.skipped > 0 or total.missing > 0)
+    local state = saved and "Última sesión guardada"
+        or (paused and "Pausada · gestión" or (total and "En curso" or "Lista para iniciar"))
+    if partial then
+        state = state .. " · Registro parcial"
+    elseif total and total.vendor + total.auction > 0 then
+        state = state .. " · Incluye valor del botín"
+    end
+    if saved and total.best then
+        state = "Guardada · Mejor recogida " .. coinText(total.best, 12, true) .. (partial and " · Parcial" or "")
+    end
+    setTextIfChanged(status, state)
+    if saved ~= savedStyle then
+        savedStyle = saved
+        if saved then metricsBackground:SetColorTexture(.14, .25, .19, .93)
+        else metricsBackground:SetColorTexture(.20, .16, .10, .85) end
+    end
+
+    if detailsOpen then
+        local text = ("%s\n%s\n\n%s"):format(addon.enemyNames.targetText(spot), spot.loot, personalSummary)
+        if total then
+            local hourly = elapsed >= 1 and (copper * .36 / elapsed) or 0
+            text = text .. ("\n\nMonedas %.4f · Vendedor %.4f · Subasta %.4f\n%.2f oro/h · %d objetos · %d sin valor"):format(
+                total.coins / 10000, total.vendor / 10000, total.auction / 10000, hourly, total.quantity, total.missing)
+        end
+        if setTextIfChanged(details, text) or force then
+            local height = 178 + details:GetStringHeight()
+            if hud:GetHeight() ~= height then hud:SetHeight(height) end
+        end
+    elseif force and hud:GetHeight() ~= 172 then
+        hud:SetHeight(172)
+    end
+end
+
+local function stopHUDTicker()
+    if not hudTicker then return end
+    hudTicker:Cancel()
+    hudTicker = nil
+end
+
+local function syncEffectsButton()
+    if not effectsButton then return end
+    local enabled = db.rewardEffects ~= false or db.rewardSound ~= false
+    effectsButton:SetText(enabled and "FX: Sí" or "FX: No")
+    local label = effectsButton:GetFontString()
+    if label then
+        if enabled then label:SetTextColor(1, .82, .38) else label:SetTextColor(.65, .65, .65) end
+    end
+end
+
+local function setRewardVolume(value)
+    local rounded = math.max(0, math.min(100, math.floor((value + 5) / 10) * 10))
+    db.rewardVolume = rounded
+    if volumeSlider and math.abs(volumeSlider:GetValue() - rounded) > .1 then volumeSlider:SetValue(rounded) end
+    if volumeReadout then volumeReadout:SetText(rounded .. "%") end
+end
+
 local function refresh()
     local spot = spots[selected]
     title:SetText(spot.name)
-    details:SetText(("%s · Nv. %s\n\n%s\n%s"):format(spot.zone, spot.level, spot.target, spot.loot))
-    stats:SetText(rate(spot))
-    startButton:SetText(started and "Detener" or "Iniciar")
-    startButton:SetEnabled(not pending)
-    nextButton:SetEnabled(not started and not pending)
-    timer:SetText(started and ("%02d:%02d"):format(
-        math.floor((GetTime() - started) / 60), math.floor(GetTime() - started) % 60
-    ) or (pending and "Sesión por guardar" or "Sesión lista"))
+    zoneLabel:SetText(("%s · %s"):format(spot.zone, catalog.levelText(spot)))
+    startButton:SetText(session.running() and "Detener" or "Iniciar")
+    details:SetShown(detailsOpen)
+    detailsButton:SetText(detailsOpen and "Ocultar" or "Detalles")
+    syncEffectsButton()
+    personalSummary = detailsOpen and rate(spot) or nil
+    refreshTimer(true)
+    if not session.running() or not hud:IsShown() then
+        stopHUDTicker()
+    elseif not hudTicker then
+        hudTicker = C_Timer.NewTicker(1, guard("Cronómetro", function() refreshTimer() end))
+    end
 end
 
 local function selectSpot(index)
-    if not started and not pending then
+    if not session.running() then
         selected = index
-        db.selected = index
+        db.selected = spots[index].id
+    elseif selected ~= index then
+        report("Seleccionar farmeo", "Detén la sesión antes de cambiar de farmeo.")
     end
     hud:Show()
     refresh()
 end
 
-local function goldInput(box)
-    local s = box:GetText():match("^%s*(.-)%s*$")
-    if s == "" then return 0 end
-    s = s:gsub(",", ".")
-    if not s:match("^%d+%.?%d*$") then return end
-    local value = tonumber(s)
-    if value and value <= 100000000 then return math.floor(value * 10000 + .5) / 10000 end
-end
-
-local function buildEditor()
-    editor = panel(UIParent, 290, 162)
-    editor:SetPoint("CENTER")
-    editor:SetFrameStrata("DIALOG")
-    editor:EnableMouse(true)
-    makeLabel(editor, "GameFontNormalLarge", 14, -12, 260):SetText("Guardar sesión")
-    makeLabel(editor, "GameFontHighlightSmall", 14, -45, 160):SetText("Directo + vendedor (oro)")
-    makeLabel(editor, "GameFontHighlightSmall", 14, -73, 160):SetText("AH neta estimada (oro)")
-    local function input(y)
-        local box = CreateFrame("EditBox", nil, editor, "InputBoxTemplate")
-        box:SetSize(76, 22)
-        box:SetPoint("TOPRIGHT", -17, y)
-        box:SetAutoFocus(false)
-        box:SetMaxLetters(16)
-        return box
-    end
-    local direct, auction = input(-39), input(-67)
-    local hint = makeLabel(editor, "GameFontHighlightSmall", 14, -103, 260)
-    editor:SetScript("OnShow", function()
-        direct:SetText("")
-        auction:SetText("")
-        hint:SetText("Ejemplo: 0,75 equivale a 75 de plata.")
-    end)
-    button(editor, "Guardar", 105, 14, 12, function()
-        local a, b = goldInput(direct), goldInput(auction)
-        if not a or not b then
-            hint:SetText("Ingresa cantidades válidas en oro.")
-            return
-        end
-        local key = spots[selected].id
-        db.sessions[key] = db.sessions[key] or {}
-        table.insert(db.sessions[key], {seconds = pending, direct = a, auction = b})
-        pending = nil
-        editor:Hide()
-        refresh()
-    end)
-    button(editor, "Descartar", 105, 130, 12, function()
-        pending = nil
-        editor:Hide()
-        refresh()
-    end)
-    editor:Hide()
-end
-
 local function buildHUD()
-    hud = panel(UIParent, 310, 233)
+    hud = panel(UIParent, 330, 172)
     hud:SetFrameStrata("MEDIUM")
     hud:SetPoint("RIGHT", -40, 40)
     hud:SetClampedToScreen(true)
@@ -144,41 +389,256 @@ local function buildHUD()
         hud:ClearAllPoints()
         hud:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
     end
-    title = makeLabel(hud, "GameFontNormalLarge", 14, -13, 249)
-    details = makeLabel(hud, "GameFontHighlightSmall", 14, -43, 282)
+    title = makeLabel(hud, "GameFontNormalLarge", 14, -13, 248)
+    title:SetMaxLines(1)
+    zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 14, -35, 302)
+    zoneLabel:SetMaxLines(1)
+    zoneLabel:SetTextColor(.77, .73, .66)
+    metricsBackground = hud:CreateTexture(nil, "BACKGROUND", nil, 1)
+    metricsBackground:SetSize(302, 57)
+    metricsBackground:SetPoint("TOPLEFT", 14, -53)
+    local divider = hud:CreateTexture(nil, "BACKGROUND", nil, 2)
+    divider:SetSize(1, 32)
+    divider:SetPoint("TOPLEFT", 145, -65)
+    divider:SetColorTexture(.54, .43, .27, .7)
+    makeLabel(hud, "GameFontHighlightSmall", 25, -61, 106):SetText("Tiempo")
+    makeLabel(hud, "GameFontHighlightSmall", 158, -61, 148):SetText("Acumulado")
+    local clock = hud:CreateTexture(nil, "ARTWORK")
+    clock:SetSize(18, 18)
+    clock:SetPoint("TOPLEFT", 25, -81)
+    clock:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_01")
+    clock:SetTexCoord(.08, .92, .08, .92)
+    timeValue = makeLabel(hud, "GameFontHighlightLarge", 49, -80, 89)
+    moneyValue = makeLabel(hud, "GameFontHighlightLarge", 158, -80, 152)
+    status = makeLabel(hud, "GameFontHighlightSmall", 14, -120, 302)
+    status:SetTextColor(.77, .73, .66)
+    details = makeLabel(hud, "GameFontHighlightSmall", 14, -140, 302)
     details:SetSpacing(3)
-    stats = makeLabel(hud, "GameFontNormalSmall", 14, -141, 282)
-    timer = makeLabel(hud, "GameFontHighlightSmall", 14, -182, 282)
     local close = CreateFrame("Button", nil, hud, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -3, -2)
-    startButton = button(hud, "Iniciar", 109, 14, 11, function()
-        if started then
-            pending = math.max(1, math.floor(GetTime() - started + .5))
-            started = nil
-            editor:Show()
-        else
-            started = GetTime()
+    volumeButton = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
+    volumeButton:SetSize(26, 22)
+    volumeButton:SetPoint("TOPRIGHT", -31, -6)
+    volumeButton:SetText("SFX")
+    volumeButton:SetScript("OnClick", guard("Volumen de recompensa", function()
+        if volumePopup:IsShown() then volumePopup:Hide() else
+            volumeSlider:SetValue(db.rewardVolume or 80)
+            volumePopup:Show()
         end
+    end))
+    volumeButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Volumen de recompensa", 1, .82, .38)
+        GameTooltip:AddLine("Ajusta solo los sonidos de Tu Farmeo Forever.", .9, .88, .8, true)
+        GameTooltip:Show()
+    end)
+    volumeButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    volumePopup = panel(UIParent, 205, 86)
+    volumePopup:SetFrameStrata("DIALOG")
+    volumePopup:SetClampedToScreen(true)
+    volumePopup:SetPoint("BOTTOM", volumeButton, "TOP", 0, 8)
+    makeLabel(volumePopup, "GameFontNormal", 12, -10, 175):SetText("Volumen de recompensa")
+    volumeReadout = makeLabel(volumePopup, "GameFontHighlightSmall", 165, -31, 30)
+    volumeReadout:SetJustifyH("RIGHT")
+    volumeSlider = CreateFrame("Slider", nil, volumePopup, "OptionsSliderTemplate")
+    volumeSlider:SetWidth(145)
+    volumeSlider:SetHeight(16)
+    volumeSlider:SetPoint("TOPLEFT", 14, -34)
+    volumeSlider:SetMinMaxValues(0, 100)
+    volumeSlider:SetValueStep(10)
+    volumeSlider:SetScript("OnValueChanged", guard("Volumen de recompensa", setRewardVolume))
+    button(volumePopup, "Probar", 62, 72, 6, function() playRewardSound(true, true) end)
+    volumePopup:Hide()
+
+    startButton = button(hud, "Iniciar", 72, 14, 11, function()
+        clearReward()
+        if session.running() then session.stop() else session.start(spots[selected].id) end
+        detailsOpen = false
         refresh()
     end)
-    nextButton = button(hud, "Siguiente", 109, 135, 11, function()
-        selectSpot(selected % #spots + 1)
+    button(hud, "Ir al mapa", 72, 91, 11, function() openSpotMap(spots[selected]) end)
+    detailsButton = button(hud, "Detalles", 72, 168, 11, function()
+        detailsOpen = not detailsOpen
+        refresh()
     end)
-    local tick = 0
-    hud:SetScript("OnUpdate", function(_, elapsed)
-        if not started then return end
-        tick = tick + elapsed
-        if tick >= .25 then
-            tick = 0
-            local seconds = math.floor(GetTime() - started)
-            timer:SetText(("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
-        end
+    effectsButton = button(hud, "FX: Sí", 72, 245, 11, function()
+        local enabled = db.rewardEffects ~= false or db.rewardSound ~= false
+        db.rewardEffects, db.rewardSound = not enabled, not enabled
+        if enabled then clearReward(); refreshTimer(true) end
+        syncEffectsButton()
+    end)
+    effectsButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Sonidos y animaciones", 1, .82, .38)
+        GameTooltip:AddLine("Activa o desactiva juntos los avisos de recompensa.", .9, .88, .8, true)
+        GameTooltip:Show()
+    end)
+    effectsButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    syncEffectsButton()
+
+    reward = CreateFrame("Frame", nil, hud)
+    reward:SetSize(356, 94)
+    reward:SetFrameStrata("HIGH")
+    reward:SetClampedToScreen(true)
+    rewardGlow = reward:CreateTexture(nil, "BACKGROUND")
+    rewardGlow:SetTexture("Interface\\SpellActivationOverlay\\IconAlert")
+    rewardGlow:SetPoint("CENTER", reward, "CENTER", -108, -12)
+    rewardGlow:SetSize(92, 92)
+    rewardGlow:SetBlendMode("ADD")
+    rewardGlow:SetVertexColor(1, .62, .08)
+    rewardGlow:Hide()
+    for index = 1, 12 do
+        local particle = reward:CreateTexture(nil, "OVERLAY")
+        particle:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+        particle:SetBlendMode("ADD")
+        particle:Hide()
+        rewardParticles[index] = {texture = particle}
+    end
+    rewardCoin = reward:CreateTexture(nil, "ARTWORK")
+    rewardCoin:SetPoint("CENTER", reward, "CENTER", -108, -12)
+    rewardCoin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+    for index = 1, 5 do
+        local pillar = reward:CreateTexture(nil, "BACKGROUND")
+        pillar:SetTexture("Interface\\Buttons\\WHITE8X8")
+        pillar:SetBlendMode("ADD")
+        pillar:SetVertexColor(1, .70 + (index % 2) * .15, .20)
+        pillar:SetSize(index == 3 and 4 or 2, 42)
+        pillar:SetPoint("BOTTOM", rewardCoin, "CENTER", (index - 3) * 13, 2)
+        pillar:SetRotation((index - 3) * .045)
+        pillar:Hide()
+        rewardPillars[index] = pillar
+    end
+    rewardCaption = makeLabel(reward, "GameFontNormalLarge", 54, -20, 286)
+    rewardCaption:SetJustifyH("CENTER")
+    rewardCaption:SetMaxLines(1)
+    rewardValue = makeLabel(reward, "GameFontHighlightLarge", 54, -47, 286)
+    rewardValue:SetJustifyH("CENTER")
+    reward:Hide()
+    hud:SetScript("OnHide", function()
+        stopHUDTicker()
+        clearReward()
+        if volumePopup then volumePopup:Hide() end
     end)
     hud:Hide()
     refresh()
 end
 
-local syncMapVisibility
+local search, queryBox
+local function currentMap()
+    if C_Map and C_Map.GetBestMapForUnit then return C_Map.GetBestMapForUnit("player") end
+end
+
+local function buildSearch()
+    search = panel(UIParent, 470, 373)
+    search:SetPoint("CENTER")
+    search:SetFrameStrata("DIALOG")
+    search:EnableMouse(true)
+    makeLabel(search, "GameFontNormalLarge", 16, -14, 408):SetText("Buscar farmeos")
+    local close = CreateFrame("Button", nil, search, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -3, -2)
+    queryBox = CreateFrame("EditBox", nil, search, "InputBoxTemplate")
+    queryBox:SetAutoFocus(false)
+    queryBox:SetMaxLetters(100)
+    queryBox:SetSize(280, 24)
+    queryBox:SetPoint("TOPLEFT", 20, -44)
+    makeLabel(search, "GameFontHighlightSmall", 18, -70, 310):SetText("Escribe un material o deja vacío para buscar oro.")
+    local zoneOnly = CreateFrame("CheckButton", nil, search, "UICheckButtonTemplate")
+    zoneOnly:SetSize(24, 24)
+    zoneOnly:SetPoint("TOPLEFT", 318, -44)
+    makeLabel(search, "GameFontNormalSmall", 347, -49, 108):SetText("Mi zona actual")
+    local rows, results, page = {}, {}, 1
+    local status = makeLabel(search, "GameFontHighlightSmall", 18, -94, 434)
+    local pageLabel = makeLabel(search, "GameFontHighlightSmall", 203, -341, 80)
+    local previous, nextPage
+    local function draw()
+        local pages = math.max(1, math.ceil(#results / #rows))
+        page = math.min(page, pages)
+        for row, controls in ipairs(rows) do
+            local item = results[(page - 1) * #rows + row]
+            hover.hide(controls.button)
+            controls.index = item and item.index
+            controls.button:SetShown(item ~= nil)
+            if item then
+                controls.title:SetText(item.spot.name)
+                local rateLabel = item.measured and ("%.1f oro/h personal"):format(item.measured)
+                    or catalog.rateText(item.spot) or "Oro/h sin medir"
+                controls.summary:SetText(("%s · %s · %s"):format(item.spot.zone, item.fit, rateLabel))
+            end
+        end
+        pageLabel:SetText(("%d / %d"):format(page, pages))
+        previous:SetEnabled(page > 1)
+        nextPage:SetEnabled(page < pages)
+    end
+    local function update()
+        local map = zoneOnly:GetChecked() and currentMap()
+        if zoneOnly:GetChecked() and not map then
+            results = {}
+            status:SetText("No se pudo identificar tu zona actual.")
+        else
+            local level = UnitLevel("player")
+            results = catalog.search(spots, queryBox:GetText(), level, GetAverageItemLevel and select(2, GetAverageItemLevel()),
+                UnitClass and select(2, UnitClass("player")), map, function(spot)
+                    local _, measured = rate(spot)
+                    return measured
+                end)
+            if #results == 0 then
+                status:SetText("No hay farmeos que coincidan con la búsqueda.")
+            else
+                status:SetText(("%d resultados · Tu nivel: %s"):format(#results, level or "?"))
+            end
+        end
+        page = 1
+        draw()
+    end
+    for index = 1, 5 do
+        local row = CreateFrame("Button", nil, search)
+        row:SetSize(434, 39)
+        row:SetPoint("TOPLEFT", 18, -116 - (index - 1) * 42)
+        row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        local controls = {
+            button = row,
+            title = makeLabel(row, "GameFontNormal", 3, -2, 428),
+            summary = makeLabel(row, "GameFontHighlightSmall", 3, -19, 428),
+        }
+        rows[index] = controls
+        row:SetScript("OnEnter", guard("Precio del farmeo", function(self)
+            local spot = spots[controls.index]
+            if not spot then return end
+            local _, measured = rate(spot)
+            hover.show(self, spot, nil, measured)
+        end))
+        row:SetScript("OnLeave", function(self)
+            hover.hide(self)
+        end)
+        row:SetScript("OnClick", guard("Resultado del buscador", function()
+            if session.running() then
+                status:SetText("Detén la sesión antes de elegir otro farmeo.")
+                return
+            end
+            selectSpot(controls.index)
+            search:Hide()
+        end))
+    end
+    previous = button(search, "Anterior", 100, 18, 12, function() page = page - 1; draw() end)
+    nextPage = button(search, "Siguiente", 100, 352, 12, function() page = page + 1; draw() end)
+    queryBox:SetScript("OnTextChanged", guard("Buscar material", update))
+    queryBox:SetScript("OnEscapePressed", queryBox.ClearFocus)
+    zoneOnly:SetScript("OnClick", guard("Buscar en mi zona", update))
+    search:SetScript("OnShow", guard("Abrir buscador", update))
+    search:SetScript("OnHide", function()
+        for _, controls in ipairs(rows) do hover.hide(controls.button) end
+    end)
+    search:Hide()
+end
+
+showSearch = function()
+    if not search then buildSearch() end
+    search:Show()
+    queryBox:SetFocus()
+end
+
+local syncMapVisibility, mapOutlineCount
 local function buildMap()
     local map = WorldMapFrame
     if not map or not map.GetCanvas then return false end
@@ -188,11 +648,23 @@ local function buildMap()
     overlay:SetAllPoints()
     overlay:EnableMouse(false)
     local watcher = CreateFrame("Frame", nil, map)
-    local owner = CreateFrame("Frame", nil, map)
-    owner:SetSize(1, 1)
-    owner:SetPoint("TOPRIGHT")
-    local groups = {}
-    local visibleMap, lastWidth, lastHeight, lastStitched, lastLevel, lastScale, hovered
+    local hovered, markerHover, tooltipMarketRevision, focus, focusBounds
+    local banner = panel(map, 372, 32)
+    banner:SetPoint("BOTTOMLEFT", map.ScrollContainer or map, "BOTTOMLEFT", 12, 32)
+    banner:SetFrameStrata("DIALOG")
+    local bannerText = makeLabel(banner, "GameFontNormalSmall", 10, -10, 245)
+    button(banner, "Abrir sesión", 101, 262, 4, function()
+        if not focus then return end
+        for index, spot in ipairs(spots) do
+            if spot == focus then
+                map:Hide()
+                selectSpot(index)
+                return
+            end
+        end
+    end)
+    bannerText:SetMaxLines(1)
+    banner:Hide()
     local toggle = CreateFrame("CheckButton", nil, map, "UICheckButtonTemplate")
     toggle:SetSize(24, 24)
     toggle:SetPoint("TOPLEFT", map.ScrollContainer or map, "TOPLEFT", 78, -8)
@@ -202,72 +674,195 @@ local function buildMap()
     toggleLabel:SetText("Farmeos")
     toggle:SetChecked(not db.hideMapSpots)
 
+    local function styleRegion(region)
+        if not region or not region.art then return end
+        local active = region == hovered or region.spot == focus
+        if active == region.emphasized then return end
+        region.emphasized = active
+        local rgb = region.spot.color or gold
+        local alpha = active and .34 or .16
+        if region.kind then alpha = active and 1 or .72 end
+        if region.fill then
+            region.fill:SetVertexColor(rgb[1], rgb[2], rgb[3], alpha)
+        else
+            for _, strip in ipairs(region.strips) do strip:SetColorTexture(rgb[1], rgb[2], rgb[3], alpha) end
+        end
+        for _, line in ipairs(region.lines) do
+            if active then
+                line:SetColorTexture(1, .92, .69, 1)
+            else
+                line:SetColorTexture(rgb[1], rgb[2], rgb[3], .8)
+            end
+        end
+        if region.artScale then
+            for _, line in ipairs(region.lines) do line:SetThickness((active and 2.25 or 1.25) / region.artScale) end
+        end
+    end
+
     local function hideTooltip()
-        if GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
+        hover.hide(watcher)
+        local previous = hovered
         hovered = nil
+        styleRegion(previous)
     end
     local function syncVisibility()
         toggle:SetChecked(not db.hideMapSpots)
-        overlay:SetShown(not db.hideMapSpots)
+        if db.hideMapSpots then markerHover = nil end
+        overlay:SetShown(focus ~= nil or not db.hideMapSpots)
         hideTooltip()
     end
-    toggle:SetScript("OnClick", function(self)
+    toggle:SetScript("OnClick", guard("Farmeos en el mapa", function(self)
         db.hideMapSpots = not self:GetChecked()
         syncVisibility()
-    end)
+    end))
     overlay:SetShown(not db.hideMapSpots)
+    local searchButton = button(map, "Buscar", 66, 0, 0, function() showSearch() end)
+    searchButton:ClearAllPoints()
+    searchButton:SetPoint("LEFT", toggle, "RIGHT", 4, 0)
+    searchButton:SetFrameStrata("DIALOG")
 
-    local function tooltip(index)
-        local spot = spots[index]
-        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
-        GameTooltip:SetText(spot.name, unpack(gold))
-        GameTooltip:AddLine(("Nivel recomendado: %s · V1.2 pág. %d"):format(spot.level, spot.page), .85, .79, .65, true)
-        GameTooltip:AddLine(spot.target, 1, 1, 1, true)
-        GameTooltip:AddLine(spot.loot, .8, .9, 1, true)
-        for line in rate(spot):gmatch("[^\n]+") do
-            GameTooltip:AddLine(line, .9, .78, .45)
+    local function showTooltip(region)
+        if hovered ~= region then
+            hideTooltip()
+            hovered = region
+            styleRegion(region)
         end
-        GameTooltip:AddLine("Pulsa el marcador para abrir el HUD.", .75, .75, .75)
-        GameTooltip:Show()
+        if not region then return end
+        if GameTooltip:IsShown() or (search and search:IsShown())
+            or (TuFarmeoForeverTop and TuFarmeoForeverTop:IsShown()) then
+            hover.hide(watcher)
+            return
+        end
+        if not hover.owns(watcher) or tooltipMarketRevision ~= market.revision then
+            local _, measured = rate(region.spot)
+            hover.show(watcher, region.spot, region.area, measured, true)
+            tooltipMarketRevision = market.revision
+        end
     end
 
-    local bands = 64
-    for index, spot in ipairs(spots) do
-        local group = CreateFrame("Frame", nil, overlay)
-        group:SetAllPoints()
-        group:Hide()
-        group.regions = {}
-        groups[index] = group
-        for areaIndex, area in ipairs(spot.areas) do
-            local region = {coords = area, strips = {}, borders = {}, outline = spot.outlines and spot.outlines[areaIndex]}
-            if not region.outline then
-                region.outline = {}
-                for n = 1, 32 do
-                    local angle = n * 2 * math.pi / 32
-                    region.outline[n] = {area[1] + area[3] * math.cos(angle), area[2] + area[4] * math.sin(angle)}
+    local regions, regionsByMap = {}, {}
+    local calibrated = _G.TuFarmeoForeverLocalOutlines or {}
+    local extraMarks = _G.TuFarmeoForeverLocalMarks or {}
+    local worldLayers = C_Map and C_Map.GetMapArtLayers and C_Map.GetMapArtLayers(947)
+    local world = worldLayers and worldLayers[1]
+    local mapRects = {}
+    local function dungeonMark(spot)
+        local get = C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap
+        if not (get and spot.entranceNames) then return end
+        local ok, entrances = pcall(get, spot.map)
+        for _, entrance in ipairs(ok and entrances or {}) do
+            local name = entrance.name and entrance.name:lower()
+            for _, alias in ipairs(spot.entranceNames) do
+                if name and name:find(alias, 1, true) and entrance.position then
+                    local x, y = entrance.position:GetXY()
+                    if x and y then
+                        return {points = {{x, y}}, kind = "entrance", topLeft = {x - .005, y - .005},
+                            bottomRight = {x + .005, y + .005}, radiusX = .005, radiusY = .005}
+                    end
                 end
             end
-            for n = 1, #region.outline do
-                local line = group:CreateLine(nil, "OVERLAY")
-                line:SetColorTexture(spot.color[1], spot.color[2], spot.color[3], .95)
-                region.borders[n] = line
+        end
+    end
+    local function zoneMarks(spot)
+        local result, worldOutlines, marks = {}, calibrated[spot.id], extraMarks[spot.id]
+        for index, outline in ipairs(spot.outlines or {}) do result[index] = { points = outline } end
+        if not worldOutlines and not marks then
+            local entrance = dungeonMark(spot)
+            if entrance then result[1] = entrance end
+            return result
+        end
+        local rect = mapRects[spot.map]
+        if rect == nil and world and world.layerWidth and world.layerHeight and world.layerWidth > 0
+            and world.layerHeight > 0 and C_Map.GetMapRectOnMap then
+            local l, r, t, b = C_Map.GetMapRectOnMap(spot.map, 947)
+            if l and r and t and b and r > l and b > t then rect = {l, r, t, b} else rect = false end
+            mapRects[spot.map] = rect
+        end
+        local function localize(point)
+            return {(point[1] / world.layerWidth - rect[1]) / (rect[2] - rect[1]),
+                (point[2] / world.layerHeight - rect[3]) / (rect[4] - rect[3])}
+        end
+        local function add(index, points, file, kind, bounds, localCoords)
+            if not localCoords and not rect then return end
+            local vertices = {}
+            for i, point in ipairs(points) do
+                local v = localCoords and point or localize(point)
+                if v[1] < -.15 or v[1] > 1.15 or v[2] < -.15 or v[2] > 1.15 then return end
+                vertices[i] = v
             end
-            table.insert(group.regions, region)
-            for n = 1, bands * 2 do
-                local strip = group:CreateTexture(nil, "ARTWORK")
-                strip:SetColorTexture(spot.color[1], spot.color[2], spot.color[3], .42)
-                region.strips[n] = strip
+            if #vertices == 0 then return end
+            local entry = { points = vertices, fill = file, kind = kind }
+            if bounds then
+                entry.topLeft = localCoords and bounds[1] or localize(bounds[1])
+                entry.bottomRight = localCoords and bounds[2] or localize(bounds[2])
+                entry.radiusX = math.max((entry.bottomRight[1] - entry.topLeft[1]) * bounds[3], .002)
+                entry.radiusY = math.max((entry.bottomRight[2] - entry.topLeft[2]) * bounds[4], .002)
             end
-            local marker = CreateFrame("Button", nil, group)
-            marker:SetSize(17, 17)
+            result[index] = entry
+        end
+        for index, points in ipairs(worldOutlines or {}) do
+            add(index, points, ("Contours\\%s-%d"):format(spot.id, index))
+        end
+        for index, ref in ipairs(marks or {}) do
+            add(#(worldOutlines or {}) + index, ref.points, ("Marks\\%s-%d"):format(spot.id, index),
+                ref.kind, ref.bounds, ref.zoneCoordinates)
+        end
+        return result
+    end
+
+    for index, spot in ipairs(spots) do
+        local outlines = zoneMarks(spot)
+        local first
+        local areaKeys = {}
+        for area in pairs(outlines) do areaKeys[#areaKeys + 1] = area end
+        table.sort(areaKeys)
+        for _, areaIndex in ipairs(areaKeys) do
+            local mark = outlines[areaIndex]
+            local outline = mark.points
+            local left, right, top, bottom = math.huge, -math.huge, math.huge, -math.huge
+            for _, point in ipairs(outline) do
+                left, right = math.min(left, point[1]), math.max(right, point[1])
+                top, bottom = math.min(top, point[2]), math.max(bottom, point[2])
+            end
+            if mark.topLeft then
+                left, top = mark.topLeft[1], mark.topLeft[2]
+                right, bottom = mark.bottomRight[1], mark.bottomRight[2]
+            end
+            local rx, ry = (right - left) / 2, (bottom - top) / 2
+            local cx, cy = left + rx, top + ry
+            local anchor, nearest
+            if mark.kind then
+                for _, point in ipairs(outline) do
+                    local distance = (point[1] - cx)^2 + (point[2] - cy)^2
+                    if not nearest or distance < nearest then anchor, nearest = point, distance end
+                end
+            end
+            local region = {
+                anchor = anchor,
+                coords = {left + rx, top + ry, rx, ry}, spot = spot, index = index, area = areaIndex,
+                outline = outline, bands = 56, first = not first,
+                fillFile = mark.fill and "Interface\\AddOns\\TuFarmeoForeverLocal\\" .. mark.fill,
+                kind = mark.kind, radiusX = mark.radiusX, radiusY = mark.radiusY,
+                left = left, right = right, top = top, bottom = bottom,
+            }
+            first = true
+            regions[#regions + 1] = region
+            regionsByMap[spot.map] = regionsByMap[spot.map] or {}
+            table.insert(regionsByMap[spot.map], region)
+
+            local marker = CreateFrame("Button", nil, overlay)
             marker:SetNormalTexture("Interface\\MoneyFrame\\UI-GoldIcon")
             marker:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-            marker:SetScript("OnClick", function() selectSpot(index) end)
-            marker:SetScript("OnEnter", function()
-                hovered = index
-                tooltip(index)
+            marker:SetScript("OnClick", guard("Seleccionar farmeo", function() selectSpot(index) end))
+            marker:SetScript("OnEnter", guard("Ficha del mapa", function()
+                markerHover = region
+                showTooltip(region)
+            end))
+            marker:SetScript("OnLeave", function()
+                if markerHover == region then markerHover = nil end
+                if hovered == region then hideTooltip() end
             end)
-            marker:SetScript("OnLeave", hideTooltip)
+            marker:Hide()
             region.marker = marker
         end
     end
@@ -279,157 +874,371 @@ local function buildMap()
         if u and v then return api.MapFromWorld(mapID, u, v) end
     end
 
-    local function crossings(points, y)
-        local xs = {}
-        for n, a in ipairs(points) do
-            local b = points[n % #points + 1]
-            if (a[2] > y) ~= (b[2] > y) then
-                xs[#xs + 1] = a[1] + (y - a[2]) * (b[1] - a[1]) / (b[2] - a[2])
-            end
-        end
-        table.sort(xs)
-        return xs
+    local function projectRegion(region, api, mapID)
+        local cx, cy, rx, ry = unpack(region.coords)
+        local x, y = project(api, region.spot.map, mapID, cx, cy)
+        if not x or not y then return end
+        local ex, ey = project(api, region.spot.map, mapID, cx + rx, cy + ry)
+        if not ex or not ey then return end
+        local sx, sy = (ex - x) / rx, (ey - y) / ry
+        if sx <= 0 or sy <= 0 then return end
+        local anchor = region.anchor
+        return {
+            x = anchor and x + (anchor[1] - cx) * sx or x,
+            y = anchor and y + (anchor[2] - cy) * sy or y,
+            sx = sx, sy = sy, dx = x - cx * sx, dy = y - cy * sy,
+            left = x + (region.left - cx) * sx, right = x + (region.right - cx) * sx,
+            top = y + (region.top - cy) * sy, bottom = y + (region.bottom - cy) * sy,
+        }
     end
 
-    local function layout(mapID, width, height, api, level, scale, viewWidth)
-        overlay:SetFrameLevel(level)
-        for index, group in ipairs(groups) do
-            local sourceMap = spots[index].map
-            group:SetFrameLevel(level + 1)
-            group:SetShown(sourceMap == mapID or api ~= nil)
-            if group:IsShown() then
-                for areaIndex, region in ipairs(group.regions) do
-                    local cx, cy, rawRX, rawRY = unpack(region.coords)
-                    local x, y = project(api, sourceMap, mapID, cx, cy)
-                    local edgeX, edgeY = project(api, sourceMap, mapID, cx + rawRX, cy + rawRY)
-                    local rx = x and edgeX and math.abs(edgeX - x)
-                    local ry = y and edgeY and math.abs(edgeY - y)
-                    local valid = rx and ry and rx > 0 and ry > 0
-                    local detailed = valid and (not api or width * scale * rx / rawRX >= viewWidth * .8)
-                    region.projected = nil
-                    region.marker:SetShown(not not (valid and (detailed or areaIndex == 1)))
-                    region.marker:SetSize(14 / scale, 14 / scale)
-                    region.marker:SetFrameLevel(level + 2)
-                    for _, strip in ipairs(region.strips) do strip:Hide() end
-                    for _, line in ipairs(region.borders) do line:Hide() end
-                    if valid then
-                        region.marker:ClearAllPoints()
-                        region.marker:SetPoint("CENTER", overlay, "TOPLEFT", x * width, -y * height)
-                    end
-                    if detailed then
-                        local points, top, bottom = {}, math.huge, -math.huge
-                        for n, point in ipairs(region.outline) do
-                            local px = x + (point[1] - cx) * rx / rawRX
-                            local py = y + (point[2] - cy) * ry / rawRY
-                            points[n] = {px, py}
-                            top, bottom = math.min(top, py), math.max(bottom, py)
-                        end
-                        region.projected = points
-                        local step, used = (bottom - top) / bands, 0
-                        for n = 1, bands do
-                            local py = top + (n - 1) * step
-                            local xs = crossings(points, py + step / 2)
-                            for i = 1, #xs - 1, 2 do
-                                used = used + 1
-                                local strip = region.strips[used]
-                                if strip then
-                                    strip:ClearAllPoints()
-                                    strip:SetPoint("TOPLEFT", overlay, "TOPLEFT", xs[i] * width, -py * height)
-                                    strip:SetSize((xs[i + 1] - xs[i]) * width, step * height)
-                                    strip:Show()
-                                end
-                            end
-                        end
-                        for n, a in ipairs(points) do
-                            local b = points[n % #points + 1]
-                            local line = region.borders[n]
-                            line:SetThickness(2 / scale)
-                            line:SetStartPoint("TOPLEFT", overlay, a[1] * width, -a[2] * height)
-                            line:SetEndPoint("TOPLEFT", overlay, b[1] * width, -b[2] * height)
-                            line:Show()
-                        end
-                    end
+    local function scanBands(region)
+        local bands, points, xs = {}, region.outline, {}
+        local step = (region.bottom - region.top) / region.bands
+        for row = 1, region.bands do
+            local top = region.top + (row - 1) * step
+            local y = top + step / 2
+            for i = #xs, 1, -1 do xs[i] = nil end
+            local previous = points[#points]
+            for _, point in ipairs(points) do
+                if (point[2] > y) ~= (previous[2] > y) then
+                    xs[#xs + 1] = point[1] + (y - point[2]) * (previous[1] - point[1]) / (previous[2] - point[2])
                 end
+                previous = point
+            end
+            table.sort(xs)
+            for i = 1, #xs - 1, 2 do
+                bands[#bands + 1] = {xs[i], top, xs[i + 1] - xs[i], step}
             end
         end
-        hideTooltip()
+        return bands
+    end
+
+    local function placeArtwork(region, width, height, revision)
+        local art = region.art
+        if not art then
+            art = CreateFrame("Frame", nil, overlay)
+            art:SetSize(1, 1)
+            art:Hide()
+            region.art = art
+            region.strips, region.lines = {}, {}
+            if region.fillFile then
+                local fill = art:CreateTexture(nil, "ARTWORK")
+                if fill:SetTexture(region.fillFile) ~= false then
+                    fill:SetPoint("TOPLEFT", art, "TOPLEFT")
+                    region.fill = fill
+                else
+                    fill:Hide()
+                end
+            end
+            if not region.fill and not region.kind then
+                region.bandsGeometry = scanBands(region)
+                for i = 1, #region.bandsGeometry do region.strips[i] = art:CreateTexture(nil, "ARTWORK") end
+            end
+            for i = 1, region.kind and 0 or #region.outline do
+                local line = art:CreateLine(nil, "OVERLAY")
+                region.lines[i] = line
+            end
+            styleRegion(region)
+        end
+        local g = region.geometry
+        local left, top = g.left * width, g.top * height
+        if region.artLeft ~= left or region.artTop ~= top then
+            art:ClearAllPoints()
+            art:SetPoint("TOPLEFT", overlay, "TOPLEFT", left, -top)
+            region.artLeft, region.artTop = left, top
+        end
+        local sx, sy = g.sx * width, g.sy * height
+        -- OpenMap can move the contour to a new canvas origin without changing its size.
+        -- Ignore floating-point noise in the projected size, in canvas units.
+        if not region.artSX or math.abs(sx - region.artSX) > 1e-6 or math.abs(sy - region.artSY) > 1e-6 then
+            local dx, dy = region.left * sx, region.top * sy
+            if region.fill then
+                region.fill:SetSize((region.right - region.left) * sx, (region.bottom - region.top) * sy)
+            else
+                for i, band in ipairs(region.bandsGeometry or {}) do
+                    local strip = region.strips[i]
+                    strip:ClearAllPoints()
+                    strip:SetPoint("TOPLEFT", art, "TOPLEFT", band[1] * sx - dx, dy - band[2] * sy)
+                    strip:SetSize(band[3] * sx, band[4] * sy)
+                end
+            end
+            for i, line in ipairs(region.lines) do
+                local a, b = region.outline[i], region.outline[i % #region.outline + 1]
+                line:SetStartPoint("TOPLEFT", art, a[1] * sx - dx, dy - a[2] * sy)
+                line:SetEndPoint("TOPLEFT", art, b[1] * sx - dx, dy - b[2] * sy)
+            end
+            region.artSX, region.artSY = sx, sy
+        end
+        region.artRevision = revision
+    end
+
+    local function contains(region, x, y)
+        local g = region.geometry
+        if x < g.left or x > g.right or y < g.top or y > g.bottom then return false end
+        local localX, localY = (x - g.dx) / g.sx, (y - g.dy) / g.sy
+        local points, inside = region.outline, false
+        if region.kind then
+            for _, point in ipairs(points) do
+                local dx, dy = (localX - point[1]) / region.radiusX, (localY - point[2]) / region.radiusY
+                if dx * dx + dy * dy <= 1 then return true end
+            end
+            return false
+        end
+        local previous = points[#points]
+        for _, point in ipairs(points) do
+            if (point[2] > localY) ~= (previous[2] > localY)
+                and localX < point[1] + (localY - point[2]) * (previous[1] - point[1]) / (previous[2] - point[2]) then
+                inside = not inside
+            end
+            previous = point
+        end
+        return inside
+    end
+
+    local function viewport(view, viewWidth, width, height, scale)
+        local viewHeight = view.GetHeight and view:GetHeight()
+        if not viewHeight or viewHeight <= 0 then return end
+        if view.GetCurrentScrollX and view.GetCurrentScrollY then
+            local x, y = view:GetCurrentScrollX(), view:GetCurrentScrollY()
+            if x and y and x == x and y == y then
+                local halfWidth = viewWidth / (2 * width * scale)
+                local halfHeight = viewHeight / (2 * height * scale)
+                return x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight
+            end
+        end
+        if not (canvas.GetLeft and view.GetEffectiveScale) then return end
+        local cx, cy, vx, vy = canvas:GetLeft(), canvas:GetTop(), view:GetLeft(), view:GetTop()
+        local cs, vs = canvas:GetEffectiveScale(), view:GetEffectiveScale()
+        if not (cx and cy and vx and vy and cs and vs and cs > 0 and vs > 0) then return end
+        -- Convert screen bounds to the same normalized canvas coordinates as the artwork.
+        local left = (vx * vs - cx * cs) / (width * cs)
+        local top = (cy * cs - vy * vs) / (height * cs)
+        return left, top, left + viewWidth * vs / (width * cs), top + viewHeight * vs / (height * cs)
+    end
+
+    local active, detailed = {}, {}
+    local visibleMap, lastAPI, lastProject, lastWidth, lastHeight, lastViewWidth, lastLevel, lastScale
+    local lastLeft, lastTop, lastRight, lastBottom, lastHidden
+    local focusDirty
+    local revision = 0
+    local function updateRegions(mapID, api, width, height, viewWidth, level, scale, left, top, right, bottom)
+        local projection = api and api.WorldFromMap
+        local changedMap = visibleMap ~= mapID or lastAPI ~= api or lastProject ~= projection
+        if changedMap then
+            for _, region in ipairs(active) do
+                region.marker:Hide()
+                if region.art then region.art:Hide() end
+            end
+            active = api and regions or regionsByMap[mapID] or {}
+            for _, region in ipairs(active) do
+                region.geometry = projectRegion(region, api, mapID)
+            end
+        end
+        if changedMap or width ~= lastWidth or height ~= lastHeight then revision = revision + 1 end
+        if level ~= lastLevel then overlay:SetFrameLevel(level) end
+        if changedMap or width ~= lastWidth or height ~= lastHeight or scale ~= lastScale
+            or viewWidth ~= lastViewWidth or level ~= lastLevel
+            or left ~= lastLeft or top ~= lastTop or right ~= lastRight or bottom ~= lastBottom
+            or focusDirty or db.hideMapSpots ~= lastHidden then
+            for i = #detailed, 1, -1 do detailed[i] = nil end
+            local focusVisible = focus and mapID == focus.map
+            if focus and not focusBounds and api and not focusVisible and left then
+                local x, y = project(api, focus.map, mapID, .5, .5)
+                focusVisible = x and y and x >= left and x <= right and y >= top and y <= bottom
+            end
+            local padX, padY = 22 / (width * scale), 22 / (height * scale)
+            for _, region in ipairs(active) do
+                local g = region.geometry
+                local focused = region.spot == focus
+                local enabled = focused or not db.hideMapSpots
+                local zoomed = g and (focused or not api or width * scale * g.sx >= viewWidth * .8)
+                local showArt = enabled and zoomed and region.kind ~= "entrance" and (not left or
+                    (g.right >= left - padX and g.left <= right + padX and g.bottom >= top - padY and g.top <= bottom + padY))
+                local showMarker = enabled and g and (zoomed or region.first) and (not left or
+                    (g.x >= left - padX and g.x <= right + padX and g.y >= top - padY and g.y <= bottom + padY))
+                if focused and (showArt or showMarker) then focusVisible = true end
+                styleRegion(region)
+                local marker = region.marker
+                if showMarker then
+                    if region.markerRevision ~= revision then
+                        marker:ClearAllPoints()
+                        marker:SetPoint("CENTER", overlay, "TOPLEFT", g.x * width, -g.y * height)
+                        region.markerRevision = revision
+                    end
+                    local size = (focused and 24 or 14) / scale
+                    if region.markerSize ~= size then
+                        marker:SetSize(size, size)
+                        region.markerSize = size
+                    end
+                    local markerLevel = level + (focused and 3 or 2)
+                    if region.markerLevel ~= markerLevel then
+                        marker:SetFrameLevel(markerLevel)
+                        region.markerLevel = markerLevel
+                    end
+                end
+                if marker:IsShown() ~= not not showMarker then marker:SetShown(not not showMarker) end
+                if showArt then
+                    if region.artRevision ~= revision then placeArtwork(region, width, height, revision) end
+                    if region.artLevel ~= level then
+                        region.art:SetFrameLevel(level + 1)
+                        region.artLevel = level
+                    end
+                    if region.artScale ~= scale then
+                        region.artScale = scale
+                        local thickness = ((hovered == region or focused) and 2.25 or 1.25) / scale
+                        for _, line in ipairs(region.lines) do line:SetThickness(thickness) end
+                    end
+                    detailed[#detailed + 1] = region
+                end
+                if region.art and region.art:IsShown() ~= not not showArt then region.art:SetShown(not not showArt) end
+            end
+            banner:SetShown(not not focusVisible)
+        end
+        focusDirty, lastHidden = false, db.hideMapSpots
+        visibleMap, lastAPI, lastProject = mapID, api, projection
+        lastWidth, lastHeight, lastViewWidth, lastLevel, lastScale = width, height, viewWidth, level, scale
+        lastLeft, lastTop, lastRight, lastBottom = left, top, right, bottom
     end
 
     local elapsedTotal = 0
-    watcher:SetScript("OnUpdate", function(_, elapsed)
-        if db.hideMapSpots then return end
+    watcher:SetScript("OnUpdate", guard("Render del mapa", function(_, elapsed)
+        if db.hideMapSpots and not focus then return end
         elapsedTotal = elapsedTotal + elapsed
         if elapsedTotal < .05 then return end
         elapsedTotal = 0
         local mapID = map:GetMapID()
         local width, height = canvas:GetSize()
         local view = map.ScrollContainer or map
+        local viewWidth = view:GetWidth()
         local scale = view.GetCanvasScale and view:GetCanvasScale() or 1
         if not scale or scale <= 0 then scale = 1 end
-        if not mapID or width <= 0 or height <= 0 then return end
+        if not mapID or width <= 0 or height <= 0 or viewWidth <= 0 then return end
         local api = _G.OpenMapAPI
-        local stitched = api and api.IsStitched and api.IsStitched()
-        local artLevel = stitched and api.ArtTopLevel and api.ArtTopLevel()
+        if not (api and api.IsStitched and api.IsStitched()) then
+            api = nil
+        elseif not api.WorldFromMap or not api.MapFromWorld then
+            report("OpenMap", "Faltan las funciones de proyección WorldFromMap o MapFromWorld.")
+            api = nil
+        end
+        local artLevel = api and api.ArtTopLevel and api.ArtTopLevel()
         local level = math.max(canvas:GetFrameLevel() + 4, artLevel and artLevel + 1 or 0)
-        if visibleMap ~= mapID or lastWidth ~= width or lastHeight ~= height
-            or lastStitched ~= stitched or lastLevel ~= level or lastScale ~= scale then
-            layout(mapID, width, height, stitched and api or nil, level, scale, view:GetWidth())
-            visibleMap, lastWidth, lastHeight, lastStitched, lastLevel, lastScale = mapID, width, height, stitched, level, scale
+        updateRegions(mapID, api, width, height, viewWidth, level, scale, viewport(view, viewWidth, width, height, scale))
+
+        if markerHover and markerHover.marker:IsVisible() then
+            showTooltip(markerHover)
+            return
         end
-        if not map.GetNormalizedCursorPosition then return end
-        local x, y
-        if stitched and api.CursorPosition and api.MapFromWorld then
-            local u, v = api.CursorPosition()
-            if u and v then x, y = api.MapFromWorld(mapID, u, v) end
-        elseif not map.IsCanvasMouseFocus or map:IsCanvasMouseFocus() then
-            x, y = map:GetNormalizedCursorPosition()
-        end
+        markerHover = nil
         local hit
-        for index, group in ipairs(groups) do
-            if group:IsShown() then
-                for _, region in ipairs(group.regions) do
-                    local inside
-                    if x and y and region.projected then
-                        local xs = crossings(region.projected, y)
-                        for n = 1, #xs - 1, 2 do
-                            if x >= xs[n] and x <= xs[n + 1] then inside = true; break end
-                        end
-                    end
-                    if inside or (region.marker:IsVisible() and region.marker:IsMouseOver()) then
-                        hit = index
-                        break
-                    end
+        if #detailed > 0 then
+            local x, y
+            if api and api.CursorPosition then
+                local u, v = api.CursorPosition()
+                if u and v then x, y = api.MapFromWorld(mapID, u, v) end
+            elseif map.GetNormalizedCursorPosition and (not map.IsCanvasMouseFocus or map:IsCanvasMouseFocus()) then
+                x, y = map:GetNormalizedCursorPosition()
+            end
+            if x and y then
+                for _, region in ipairs(detailed) do
+                    if contains(region, x, y) then hit = region; break end
                 end
             end
-            if hit then break end
         end
-        if hit ~= hovered then
-            hideTooltip()
-            if hit and (not GameTooltip:IsShown() or GameTooltip:IsOwned(owner)) then
-                hovered = hit
-                tooltip(hit)
+        showTooltip(hit)
+    end))
+    local function setFocus(spot)
+        if spot ~= focus then
+            focusDirty = true
+            banner:Hide()
+        end
+        focus, focusBounds, markerHover = spot, nil, nil
+        if spot then
+            local left, top, right, bottom = math.huge, math.huge, -math.huge, -math.huge
+            for _, region in ipairs(regionsByMap[spot.map] or {}) do
+                if region.spot == spot then
+                    left, top = math.min(left, region.left), math.min(top, region.top)
+                    right, bottom = math.max(right, region.right), math.max(bottom, region.bottom)
+                end
             end
+            if left < right and top < bottom then focusBounds = {left, top, right, bottom} end
+            bannerText:SetText((focusBounds and "Farmeo en el mapa · " or "Farmeo sin marca · ") .. spot.name)
         end
-    end)
-    watcher:SetScript("OnHide", hideTooltip)
+        syncVisibility()
+        return focusBounds
+    end
+    watcher:SetScript("OnHide", function() setFocus() end)
+    mapOutlineCount = #regions
     syncMapVisibility = syncVisibility
-    return true
+    return setFocus
 end
 
 local init = CreateFrame("Frame")
 init:RegisterEvent("ADDON_LOADED")
 init:RegisterEvent("PLAYER_LOGIN")
 local mapReady
-init:SetScript("OnEvent", function(_, event, name)
+local function prepareMap()
+    if not mapReady then mapReady = buildMap() end
+    return mapReady
+end
+
+init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
     if event == "ADDON_LOADED" and name == "TuFarmeoForever" then
         TuFarmeoForeverDB = TuFarmeoForeverDB or {}
         db = TuFarmeoForeverDB
         db.sessions = db.sessions or {}
-        selected = spots[db.selected or 0] and db.selected or 1
-        buildEditor()
+        if db.rewardSound == nil then db.rewardSound = true end
+        if db.rewardVolume == nil then db.rewardVolume = 80 end
+        spots = catalog.load(addon.spots, _G.TuFarmeoForeverLocalCatalog, report)
+        local previous = ({ "condores", "perlas", "pieles" })[db.selected] or db.selected
+        selected = 1
+        for index, spot in ipairs(spots) do
+            if spot.id == previous then selected = index; break end
+        end
+        market.init(report)
+        session.init(db.sessions, guard, showReward)
         buildHUD()
+        openSpotMap = addon.navigation.mapAction(prepareMap, report)
+        showTop, addMinimapButton, showHelp = addon.navigation.setup(spots,
+            {panel = panel, label = makeLabel, button = button, guard = guard},
+            {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch,
+                session = function() selectSpot(selected) end,
+                closeSearch = function() if search then search:Hide() end end,
+                combatHistory = function() return db.sessions, playerCharacter(), session.revision end})
         SLASH_TUFARMEOFOREVER1 = "/tf"
-        SlashCmdList.TUFARMEOFOREVER = function(message)
+        SlashCmdList.TUFARMEOFOREVER = guard("/tf", function(message)
+            if message:match("^%s*sonido%s+probar%s*$") then
+                if playRewardSound(true, true) then
+                    print("Tu Farmeo Forever · prueba enviada al canal principal de sonido.")
+                else
+                    print("Tu Farmeo Forever · no se pudo reproducir el sonido. Revisa el volumen principal de WoW.")
+                end
+                return
+            end
+            local setting, option = message:match("^%s*(%a+)%s+(%a+)%s*$")
+            if (setting == "efectos" or setting == "sonido") and (option == "on" or option == "off") then
+                if setting == "efectos" then
+                    db.rewardEffects = option == "on"
+                    if not db.rewardEffects then clearReward(); refreshTimer(true) end
+                else
+                    db.rewardSound = option == "on"
+                end
+                print(("Tu Farmeo Forever · %s %s."):format(setting, option == "on" and "activados" or "desactivados"))
+                return
+            end
+            if message:match("^%s*top%s*$") then showTop(); return end
+            if message:match("^%s*ayuda%s*$") then showHelp(); return end
+            if message:match("^%s*buscar%s*$") then showSearch(); return end
+            if message:match("^%s*diagnostico%s*$") then
+                local api = _G.OpenMapAPI
+                local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+                local stitched = api and api.IsStitched and api.IsStitched()
+                print(("Tu Farmeo Forever · mapa: %s (%s) · modo: %s · marcas: %s · farmeos: %d · marcas calibradas: %d"):format(
+                    mapReady and "listo" or "pendiente", tostring(mapID or "?"),
+                    stitched and "OpenMap continuo" or "base", db.hideMapSpots and "ocultas" or "visibles", #spots, mapOutlineCount or 0))
+                print("Tu Farmeo Forever · Auctionator: " .. (market.auctionatorAvailable() and "conectado" or "no disponible"))
+                return
+            end
             local mode = message:match("^%s*mapa%s+(%a+)%s*$")
             if mode == "on" or mode == "off" then
                 db.hideMapSpots = mode == "off"
@@ -438,8 +1247,14 @@ init:SetScript("OnEvent", function(_, event, name)
                 return
             end
             if hud:IsShown() then hud:Hide() else hud:Show(); refresh() end
+        end)
+        if hooksecurefunc and _G.ToggleWorldMap then
+            hooksecurefunc("ToggleWorldMap", guard("Abrir mapa", function()
+                if not prepareMap() then report("Abrir mapa", "Lienzo de WorldMapFrame no disponible.") end
+            end))
         end
     end
-    if db and not mapReady then mapReady = buildMap() end
-    if mapReady then init:UnregisterAllEvents() end
-end)
+    if db then prepareMap() end
+    if addMinimapButton and not minimapReady then minimapReady = addMinimapButton() end
+    if mapReady and minimapReady then init:UnregisterAllEvents() end
+end))

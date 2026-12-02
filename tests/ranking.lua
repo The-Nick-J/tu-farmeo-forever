@@ -1,0 +1,277 @@
+local addon = {}
+local frames, methods = {}, {}
+local now, playerLevel = 0, 38
+LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE = "Recibes botín: %s", "Recibes botín: %sx%d"
+YOU_LOOT_MONEY, GOLD_AMOUNT = "Obtienes %s", "%d oro"
+
+local function widget(kind, name, parent)
+    local object = {kind = kind, name = name, shown = true, scripts = {}, children = {}, events = {}}
+    setmetatable(object, {__index = function(_, key)
+        if methods[key] then return methods[key] end
+        if key:match("^[A-Z]") then return function() end end
+    end})
+    if name then _G[name] = object end
+    if parent then table.insert(parent.children, object) end
+    table.insert(frames, object)
+    return object
+end
+
+function methods:RegisterEvent(event) self.events[event] = true end
+function methods:SetScript(event, callback) self.scripts[event] = callback end
+function methods:SetText(text) self.text = text; self.textWrites = (self.textWrites or 0) + 1 end
+function methods:GetText() return self.text end
+function methods:GetName() return self.name end
+function methods:GetStringHeight() return 12 end
+function methods:GetWidth() return 1024 end
+function methods:GetHeight() return 768 end
+function methods:GetEffectiveScale() return 1 end
+function methods:IsShown() return self.shown end
+function methods:SetShown(shown)
+    if shown == self.shown then return end
+    self.shown = shown
+    local callback = self.scripts[shown and "OnShow" or "OnHide"]
+    if callback then callback(self) end
+end
+function methods:Hide() self:SetShown(false) end
+function methods:Show() self:SetShown(true) end
+function methods:CreateFontString() return widget("FontString", nil, self) end
+function methods:CreateTexture() return widget("Texture", nil, self) end
+
+CreateFrame = widget
+UIParent, SlashCmdList = widget("Frame"), {}
+function UnitLevel() return playerLevel end
+function UnitGUID() return "test-character" end
+function UnitClass() return "Cazador", "HUNTER" end
+
+local ticker, motion, after = nil, nil, {}
+C_Timer = { After = function(_, callback) after[#after + 1] = callback end,
+NewTicker = function(interval, callback, iterations)
+    if interval == .05 then
+        assert(iterations == 6)
+        motion = {tick = callback, Cancel = function(self) self.cancelled = true end}
+        return motion
+    end
+    assert(interval == 1)
+    assert(not ticker or ticker.cancelled)
+    ticker = {tick = callback, Cancel = function(self) self.cancelled = true end}
+    return ticker
+end }
+function GetTime() return now end
+function GetCursorPosition() return 512, 384 end
+function GetAverageItemLevel() return 25, 24 end
+
+local price, age, auctionUpdate = 1400, 1
+Auctionator = {API = {v1 = {
+    GetAuctionPriceByItemID = function(_, id) if id == 123 then return price end end,
+    GetAuctionAgeByItemID = function() return age end,
+    RegisterForDBUpdate = function(_, callback) auctionUpdate = callback end,
+}}}
+
+local function route(id, minimum, attributes)
+    local spot = {id = id, name = id, minLevel = minimum, zone = "Zona", map = 1, target = "Objetivo", loot = "Botín"}
+    for key, value in pairs(attributes or {}) do spot[key] = value end
+    return spot
+end
+
+local easy = route("Fácil", 30, {loot = "Linen Cloth", enemyIDs = {1024, 1027}})
+local hard = route("Difícil", 37)
+local spots = {easy, hard}
+local levels = {
+    [easy.id] = {min = 30, max = 32},
+    [hard.id] = {min = 37, max = 37},
+}
+local models = {
+    [easy.id] = {pace = 100, coin = 300, drops = {{120, 1, 500}}, source = "Fixture", sample = 40,
+        enemyIDs = {1024}, targets = "Objetivos de la muestra"},
+    [hard.id] = {pace = 100, coin = 70, drops = {{123, 1, 200, true}}},
+}
+
+local function addRoute(id, attributes, enemies, model)
+    spots[#spots + 1] = route(id, 30, attributes)
+    levels[id], models[id] = enemies, model
+end
+local normal, coin = {min = 30, max = 32}, {pace = 100, coin = 150}
+addRoute("Sin nivel", nil, nil, coin)
+addRoute("Sin muestra", nil, normal)
+addRoute("Sin valoración", nil, normal, {pace = 100, drops = {{124, 1}}})
+addRoute("Sin referencia de ritmo", nil, normal, {coin = 450})
+addRoute("Élite", {elite = true}, normal, coin)
+addRoute("Élite del perfil", nil, {min = 30, max = 32, elite = true}, coin)
+addRoute("En grupo", {groupSuggested = true}, normal, coin)
+addRoute("Mazmorra", {entranceNames = {"Entrada"}}, normal, coin)
+addRoute("Profesión", {profession = "Minería"}, normal, coin)
+addRoute("Desuello", nil, normal, {pace = 100, coin = 400, skinning = true})
+addRoute("Otra clase", {recommendedClass = "WARRIOR"}, normal, coin)
+addRoute("Equipo", {minItemLevel = 25}, normal, coin)
+addRoute("Nivel recomendado", {areaMinLevels = {46, 35}}, normal, coin)
+
+TuFarmeoForeverCombatLevels, TuFarmeoForeverOnlineDrops = levels, models
+TuFarmeoForeverDB = {sessions = {[hard.id] = {
+    {seconds = 500, direct = 1000, auction = 0},
+    {seconds = 600, direct = 0, auction = 0, combat = {character = "another", level = 38, kills = 90, recovery = 0}},
+    {seconds = 600, direct = 0, auction = 0, combat = {character = "test-character", level = 39, kills = 15, recovery = 0}},
+    {seconds = 600, direct = 0, auction = 0, combat = {character = "test-character", level = 38, kills = 15, recovery = 600}},
+}}}
+
+for line in io.lines("TuFarmeoForever.toc") do
+    local file = line:match("^([%w]+%.lua)")
+    if file then
+        assert(loadfile(file))("TuFarmeoForever", addon)
+        if file == "Spots.lua" then addon.spots = spots end
+    end
+end
+assert(frames[#frames].scripts.OnEvent)(frames[#frames], "ADDON_LOADED", "TuFarmeoForever")
+assert(auctionUpdate)
+
+local rank = addon.navigation.rank
+local function at(level, sessions)
+    return rank(spots, levels, level, 24, "HUNTER", addon.market.estimate, sessions, "test-character")
+end
+
+local row35, count35 = at(35)
+assert(count35 == 1 and row35[1].spot == easy and row35[2].spot.id == "Sin nivel")
+local row38, count38 = at(38, TuFarmeoForeverDB.sessions)
+local row39, count39 = at(39)
+local row45, count45 = at(45)
+local measured39 = at(39, TuFarmeoForeverDB.sessions)
+assert(measured39[1].spot == hard and measured39[1].pace == 90 and measured39[1].sessions == 1)
+assert(count38 == 2 and count39 == 2 and count45 == 2)
+assert(row38[1].spot == easy and row38[2].spot == hard and row38[2].difficulty)
+local hardWithoutRecovery = row38[2].total / (1 - row38[2].recovery)
+assert(hardWithoutRecovery > row38[1].total)
+assert(row39[1].spot == hard and row45[1].spot == hard and row45[1].total > row39[1].total)
+assert(row38[2].sessions == nil and row38[2].recovery > row38[1].recovery)
+assert(#row38 == 6 and row38[3].reason == "Nivel enemigo sin confirmar")
+assert(row38[4].reason == "Sin muestra de botín")
+assert(row38[5].reason == "Valor del botín pendiente")
+assert(row38[6].reason == "Ritmo de referencia pendiente")
+
+for _, sample in ipairs({{35, row35}, {38, row38}, {39, row39}, {45, row45}}) do
+    local first, second = sample[2][1], sample[2][2]
+    print(("Nivel %d | %s %.2f | %s"):format(sample[1], first.spot.id, first.total,
+        second.total and ("%s %.2f"):format(second.spot.id, second.total) or "una ruta con puntaje"))
+end
+
+print(("Nivel 38 sin pausas para la ruta difícil | Difícil %.2f > Fácil %.2f"):format(
+    hardWithoutRecovery, row38[1].total))
+
+local function child(parent, kind, text)
+    for _, element in ipairs(parent.children) do
+        if element.kind == kind and (not text or element:GetText() == text) then return element end
+    end
+end
+
+SlashCmdList.TUFARMEOFOREVER("top")
+local top = assert(TuFarmeoForeverTop)
+local firstRow
+for _, element in ipairs(top.children) do
+    if element.kind == "Button" and element.entry then firstRow = element; break end
+end
+assert(firstRow and firstRow.title:GetText() == easy.id)
+assert(firstRow.combat:GetText():find("Ritmo estimado", 1, true))
+firstRow.scripts.OnEnter(firstRow)
+local card = assert(TuFarmeoForeverHoverCard)
+assert(card:IsShown() and child(card, "FontString", "Paño de lino"))
+local localizedTarget = "Múrloc Branquiazul, Guerrero Branquiazul · Objetivo"
+assert(child(card, "FontString", localizedTarget))
+assert(child(card, "FontString", "Tasas · Fixture · Múrloc Branquiazul"))
+models[easy.id].enemyIDs = nil
+firstRow.scripts.OnEnter(firstRow)
+assert(child(card, "FontString", "Tasas · Fixture · Objetivos de la muestra"))
+firstRow.scripts.OnLeave(firstRow)
+local levelBox = assert(child(top, "EditBox"))
+levelBox:SetText("45")
+levelBox.scripts.OnEnterPressed(levelBox)
+assert(firstRow.title:GetText() == hard.id)
+levelBox:SetText("38")
+levelBox.scripts.OnEnterPressed(levelBox)
+assert(firstRow.title:GetText() == easy.id)
+
+price = 2500
+auctionUpdate()
+top.scripts.OnUpdate(top, .4)
+assert(firstRow.title:GetText() == hard.id and firstRow.amount:GetText() == "~10.64 oro/h")
+age = 4
+auctionUpdate()
+top.scripts.OnUpdate(top, .4)
+assert(firstRow.title:GetText() == easy.id)
+age, price = 1, 1400
+auctionUpdate()
+top.scripts.OnUpdate(top, .4)
+
+firstRow.scripts.OnClick(firstRow, "RightButton")
+local hud
+for _, frame in ipairs(UIParent.children) do
+    if child(frame, "Button", "Iniciar") then hud = frame end
+    assert(not child(frame, "Button", "Guardar"))
+end
+assert(child(hud, "FontString", "Lista para iniciar"))
+assert(child(hud, "Button", "Detalles")).scripts.OnClick()
+local hudLoot
+for _, element in ipairs(hud.children) do
+    if element.kind == "FontString" and element:GetText():find("Paño de lino", 1, true) then hudLoot = element end
+end
+assert(hudLoot and not hudLoot:GetText():find("Linen Cloth", 1, true))
+assert(hudLoot:GetText():find(localizedTarget, 1, true))
+local start = assert(child(hud, "Button", "Iniciar"))
+start.scripts.OnClick()
+assert(start.text == "Detener" and ticker and not ticker.cancelled)
+assert(not hud.scripts.OnUpdate)
+hud:Hide()
+assert(ticker.cancelled)
+for _, frame in ipairs(frames) do
+    if frame.events.CHAT_MSG_MONEY then
+        frame.scripts.OnEvent(frame, "CHAT_MSG_MONEY", "Obtienes 2 oro", "", "", "", "", "", 0, 0, "", 0, 1)
+    end
+end
+now = now + 600
+SlashCmdList.TUFARMEOFOREVER("")
+assert(hud:IsShown())
+assert(not ticker.cancelled)
+ticker.tick()
+local timeLabel = assert(child(hud, "FontString", "10:00"))
+local writes = timeLabel.textWrites
+for _ = 1, 4 do ticker.tick() end
+assert(timeLabel.textWrites == writes)
+now = now + 1
+ticker.tick()
+assert(timeLabel:GetText() == "10:01" and timeLabel.textWrites == writes + 1)
+now = now - 1
+assert(child(hud, "FontString", "En curso"))
+assert(child(hud, "FontString", "2 |TInterface\\MoneyFrame\\UI-GoldIcon:16:16|t  00 |TInterface\\MoneyFrame\\UI-SilverIcon:16:16|t"))
+assert(not hudLoot:IsShown())
+start.scripts.OnClick()
+assert(start.text == "Iniciar" and not addon.session.running() and ticker.cancelled)
+assert(child(hud, "FontString", "Guardada · Mejor recogida 2 |TInterface\\MoneyFrame\\UI-GoldIcon:12:12|t"))
+local saved = TuFarmeoForeverDB.sessions[easy.id][1]
+assert(saved.capture == "loot" and saved.seconds == 600 and saved.direct == 2 and not saved.combat)
+assert(#TuFarmeoForeverDB.sessions[easy.id] == 1 and #TuFarmeoForeverDB.sessions[hard.id] == 4)
+local stillMeasured = at(39, TuFarmeoForeverDB.sessions)
+assert(stillMeasured[1].spot == hard and stillMeasured[1].pace == 90 and stillMeasured[1].sessions == 1)
+assert(at(38, TuFarmeoForeverDB.sessions)[1].sessions == nil)
+SlashCmdList.TUFARMEOFOREVER("top")
+assert(firstRow.title:GetText() == easy.id and firstRow.combat:GetText():find("Ritmo estimado", 1, true))
+
+SlashCmdList.TUFARMEOFOREVER("")
+assert(not hud:IsShown())
+SlashCmdList.TUFARMEOFOREVER("")
+start.scripts.OnClick()
+for _, frame in ipairs(frames) do
+    if frame.events.CHAT_MSG_MONEY then
+        frame.scripts.OnEvent(frame, "CHAT_MSG_MONEY", "Obtienes 1 oro", "", "", "", "", "", 0, 0, "", 0, 2)
+    end
+end
+after[#after]()
+local toast
+for _, frame in ipairs(hud.children) do
+    if child(frame, "FontString", "Botín recogido") then toast = frame end
+end
+assert(toast and toast:IsShown() and motion)
+for _ = 1, 6 do motion.tick() end
+assert(child(hud, "FontString", "1 |TInterface\\MoneyFrame\\UI-GoldIcon:16:16|t  00 |TInterface\\MoneyFrame\\UI-SilverIcon:16:16|t"))
+after[#after]()
+assert(not toast:IsShown())
+start.scripts.OnClick()
+assert(TuFarmeoForeverDB.sessions[easy.id][2].bestRewardCopper == 10000)
+
+print("OK: recuperación histórica, niveles, filtros, HUD automático y actualización de Auctionator")
