@@ -84,7 +84,7 @@ function navigation.mapAction(prepare, report)
                     local setFocus = prepare()
                     if setFocus then
                         request.clearFocus = setFocus
-                        request.bounds = setFocus(spot) or {0, 0, 1, 1}
+                        request.bounds = setFocus(spot, request.area) or {0, 0, 1, 1}
                     end
                 end
                 if request.bounds then
@@ -108,12 +108,12 @@ function navigation.mapAction(prepare, report)
         if not ok then fail(err) end
     end)
 
-    return function(spot)
+    return function(spot, area)
         if not (finite(spot.map) and spot.map > 0) then
             report("Ir al mapa", "Este farmeo no tiene un mapa asociado.")
             return
         end
-        request = {spot = spot, remaining = 2}
+        request = {spot = spot, area = area, remaining = 2}
         local ok, err = pcall(showWorldMap)
         if not ok then return fail(err) end
         request.opened = WorldMapFrame
@@ -150,48 +150,75 @@ local function estimatedPace(reference, margin)
     return activePace * (1 - recovery), recovery
 end
 
-function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessions, character)
+function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessions, character, personalRate,
+    includeProfessions, isCrowded, professionStatus)
     local results, unscored = {}, {}
     for index, spot in ipairs(spots) do
         local enemies = levels[spot.id]
+        local areas = enemies and enemies.areas
+        local firstArea, lastArea = areas and 1 or 0, areas and #areas or 0
+        if firstArea == 0 then firstArea, lastArea = 0, 0 end
         local minimum = spot.minLevel or 0
-        for _, areaLevel in pairs(spot.areaMinLevels or {}) do
-            minimum = math.max(minimum, areaLevel)
+        local value = estimate(spot)
+        local model = value and value.model
+        local hasPersonal, personalGPH, personalCount, personalSeconds
+        if personalRate then
+            personalGPH, personalCount, personalSeconds = personalRate(spot, level, class)
+            hasPersonal = finite(personalGPH) and personalGPH >= 0 and personalCount and personalCount > 0
         end
-        if minimum <= level and not (spot.groupSuggested or spot.entranceNames or spot.profession or spot.elite)
+        local requiresProfession = spot.profession or model and model.skinning
+        local professionFit = not requiresProfession or not includeProfessions or not professionStatus
+            or professionStatus(spot.profession or "desuello") ~= false
+        if minimum <= level and (includeProfessions or not requiresProfession)
+            and professionFit
+            and not (spot.groupSuggested or spot.entranceNames or spot.elite)
             and not (enemies and enemies.elite)
             and (not spot.recommendedClass or spot.recommendedClass == class)
             and (not spot.minItemLevel or itemLevel and itemLevel >= spot.minItemLevel) then
-            local value = estimate(spot)
-            local model = value and value.model
-            if not (model and model.skinning) then
-                local entry = {index = index, spot = spot, enemies = enemies, value = value}
-                local reference = model and model.pace
-                local total = model and (value.copper + value.vendor + value.auction)
-                local hasLevels = enemies and finite(enemies.min) and finite(enemies.max)
-                    and enemies.min > 0 and enemies.max >= enemies.min
-                local hasReference = finite(reference) and reference > 0
-                local hasLoot = finite(total) and total > 0
-                if hasLevels and hasReference and hasLoot then
-                    local margin = level - enemies.max
-                    local pace, recovery, count = measuredPace(sessions and sessions[spot.id], character, level)
-                    if not pace then pace, recovery = estimatedPace(reference, margin) end
-                    entry.pace, entry.recovery, entry.sessions = pace, recovery, count
-                    entry.total = total / reference * pace
-                    entry.difficulty = margin <= 1
-                    results[#results + 1] = entry
-                else
-                    local loot = not model and "Sin muestra de botín"
-                        or not hasReference and "Ritmo de referencia pendiente"
-                        or not hasLoot and "Valor del botín pendiente"
-                    if not hasLevels then entry.reason = "Nivel enemigo sin confirmar" end
-                    if loot then entry.reason = entry.reason and (entry.reason .. " · " .. loot) or loot end
-                    unscored[#unscored + 1] = entry
+            for areaIndex = firstArea, lastArea do
+                local area = areaIndex > 0 and areas[areaIndex]
+                local areaMinimum = area and area.min or (spot.areaMinLevels and spot.areaMinLevels[areaIndex]) or minimum
+                local areaEnemies = area or enemies
+                if areaMinimum <= level then
+                    local entry = {index = index, spot = spot, enemies = areaEnemies, value = value,
+                        areaIndex = areaIndex > 0 and areaIndex or nil, areaName = area and area.name,
+                        requirement = requiresProfession, sample = model and model.sample,
+                        source = model and model.source, classic = model and model.classic or enemies and enemies.historical}
+                    entry.professionUnknown = requiresProfession and includeProfessions and professionStatus
+                        and professionStatus(spot.profession or "desuello") == nil
+                    entry.crowded = isCrowded and isCrowded(spot.id) or false
+                    local reference = model and model.pace
+                    local modelValue = model and (value.copper + value.vendor + value.auction)
+                    local hasLevels = areaEnemies and finite(areaEnemies.min) and finite(areaEnemies.max)
+                        and areaEnemies.min > 0 and areaEnemies.max >= areaEnemies.min
+                    local hasReference = finite(reference) and reference > 0
+                    local hasLoot = finite(modelValue) and modelValue > 0
+                    if hasPersonal then
+                        entry.total, entry.personal, entry.sessions, entry.personalSeconds = personalGPH, true, personalCount, personalSeconds
+                        entry.difficulty = false
+                        results[#results + 1] = entry
+                    elseif hasLevels and hasReference and hasLoot then
+                        local margin = level - areaEnemies.max
+                        local pace, recovery = estimatedPace(reference, margin)
+                        entry.pace, entry.recovery = pace, recovery
+                        entry.total = modelValue / reference * pace
+                        entry.difficulty = margin <= 1
+                        results[#results + 1] = entry
+                    else
+                        local loot = not model and "Sin muestra de botín"
+                            or not hasReference and "Ritmo de referencia pendiente"
+                            or not hasLoot and "Valor del botín pendiente"
+                        if not hasLevels then entry.reason = "Nivel enemigo sin confirmar" end
+                        if loot then entry.reason = entry.reason and (entry.reason .. " · " .. loot) or loot end
+                        if hasPersonal then entry.reason = "Ritmo personal medido, modelo pendiente" end
+                        unscored[#unscored + 1] = entry
+                    end
                 end
             end
         end
     end
     table.sort(results, function(a, b)
+        if a.crowded ~= b.crowded then return not a.crowded end
         if a.total ~= b.total then return a.total > b.total end
         return a.index < b.index
     end)
@@ -202,7 +229,7 @@ end
 
 function navigation.setup(spots, ui, actions)
     local panel, label, button, guard = ui.panel, ui.label, ui.button, ui.guard
-    local top, menu, minimapButton, help
+        local top, menu, minimapButton, help, journal
 
     local function playerLevel()
         return math.max(1, UnitLevel("player") or 1)
@@ -236,7 +263,7 @@ function navigation.setup(spots, ui, actions)
         footer:SetJustifyH("CENTER")
 
         local rows, results = {}, {}
-        local level, page, followPlayer = playerLevel(), 1, true
+        local level, page, followPlayer, includeProfessions = playerLevel(), 1, true, false
         local ranked, marketRevision, sessionRevision
         local prev, nextPage
         local function render()
@@ -253,20 +280,24 @@ function navigation.setup(spots, ui, actions)
                 row.entry = entry
                 row:SetShown(entry ~= nil)
                 if entry then
-                    row.title:SetText(entry.spot.name)
+                    row.title:SetText(entry.spot.name .. (entry.areaName and (" · " .. entry.areaName) or ""))
                     if entry.total then
                         local enemies = entry.enemies
-                        local range = enemies.min == enemies.max and tostring(enemies.max)
-                            or ("%d–%d"):format(enemies.min, enemies.max)
-                        local tags = (entry.value.model.classic or enemies.historical) and " · Ref. Classic" or ""
-                        if entry.value.missing > 0 then tags = tags .. " · Botín parcial" end
+                        local range = enemies and enemies.min and enemies.max and (enemies.min == enemies.max and tostring(enemies.max)
+                            or ("%d–%d"):format(enemies.min, enemies.max)) or "sin confirmar"
+                        local tags = (entry.value and entry.value.model and entry.value.model.classic or enemies and enemies.historical) and " · Ref. Classic" or ""
+                        if entry.value and entry.value.missing > 0 then tags = tags .. " · Botín parcial" end
                         if entry.difficulty then tags = tags .. " · Combate exigente" end
-                        local basis = entry.sessions and ("Ritmo medido (%d)"):format(entry.sessions) or "Ritmo estimado"
+                        if entry.crowded then tags = tags .. " · Marcado concurrido" end
+                        if entry.requirement then tags = tags .. " · Profesión" end
+                        if entry.professionUnknown then tags = tags .. " sin verificar" end
+                        local basis = entry.personal and ("Tu dato · %d sesiones / %.0f min"):format(entry.sessions, (entry.personalSeconds or 0) / 60)
+                            or entry.sessions and ("Ritmo medido (%d)"):format(entry.sessions) or "Ritmo estimado"
                         row.number:SetText(tostring(rank))
                         row.sub:SetText(("Enemigos Nv. %s%s · %s"):format(range, tags, entry.spot.zone))
-                        row.combat:SetText(("%s · %.0f bajas/h efectivas · %.0f%% recuperación"):format(
-                            basis, entry.pace, entry.recovery * 100))
-                        row.amount:SetText(("~%.2f oro/h"):format(entry.total))
+                        row.combat:SetText(entry.personal and basis or (("%s · %.0f bajas/h efectivas · %.0f%% recuperación"):format(
+                            basis, entry.pace, entry.recovery * 100)))
+                        row.amount:SetText((entry.personal and "● " or "~") .. ("%.2f oro/h"):format(entry.total))
                     else
                         row.number:SetText("—")
                         row.sub:SetText(entry.spot.zone)
@@ -285,10 +316,11 @@ function navigation.setup(spots, ui, actions)
             local _, class = UnitClass("player")
             local sessions, character, currentSessionRevision = actions.combatHistory()
             results, ranked = navigation.rank(spots, _G.TuFarmeoForeverCombatLevels or {}, level, itemLevel, class,
-                market.estimate, sessions, character)
+                market.estimate, sessions, character, actions.personalRate, includeProfessions,
+                actions.isCrowded, actions.professionStatus)
             marketRevision, sessionRevision = market.revision, currentSessionRevision
-            source:SetText(market.auctionatorAvailable() and "Oro/h efectivo · monedas, vendedor y Auctionator neto"
-                or "Oro/h efectivo · monedas y vendedor")
+            source:SetText((market.auctionatorAvailable() and "Estimación con Auctionator neto" or "Estimación con precio de vendedor")
+                .. (includeProfessions and " · rutas con profesión" or " · solo rutas sin profesión"))
             empty:SetText("No hay farmeos en solitario que cumplan los requisitos.")
             empty:SetShown(#results == 0)
             render()
@@ -315,6 +347,12 @@ function navigation.setup(spots, ui, actions)
             followPlayer = true
             levelBox:ClearFocus()
             setLevel(playerLevel())
+        end)
+        local professionButton
+        professionButton = button(top, "Prof.: No", 72, 286, 418, function()
+            includeProfessions = not includeProfessions
+            professionButton:SetText(includeProfessions and "Prof.: Sí" or "Prof.: No")
+            page = 1; refresh()
         end)
         levelBox:SetScript("OnEnterPressed", guard("Nivel de Top farmeos", applyLevel))
         levelBox:SetScript("OnEscapePressed", function(box)
@@ -355,7 +393,7 @@ function navigation.setup(spots, ui, actions)
                 if not row.entry then return end
                 top:Hide()
                 if mouseButton == "LeftButton" then
-                    actions.map(row.entry.spot)
+                    actions.map(row.entry.spot, row.entry.areaIndex)
                 elseif mouseButton == "RightButton" then
                     actions.select(row.entry.index)
                 end
@@ -424,6 +462,45 @@ function navigation.setup(spots, ui, actions)
         help:Show()
     end
 
+    local function showJournal()
+        if menu then menu:Hide() end
+        if not journal then
+            journal = panel(UIParent, 390, 330, "TuFarmeoForeverJournal")
+            journal:SetPoint("CENTER", 0, 24); journal:SetFrameStrata("DIALOG"); journal:EnableMouse(true)
+            journal:SetClampedToScreen(true)
+            if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = journal:GetName() end
+            label(journal, "GameFontNormalLarge", 16, -16, 340):SetText("Tus últimas sesiones")
+            local close = CreateFrame("Button", nil, journal, "UIPanelCloseButton")
+            close:SetPoint("TOPRIGHT", -4, -4)
+            local rows = {}
+            for i = 1, 8 do
+                rows[i] = label(journal, "GameFontHighlightSmall", 16, -48 - (i - 1) * 32, 355)
+                rows[i]:SetMaxLines(2)
+            end
+            local function render()
+                local history = actions.history and actions.history() or {}
+                for i, row in ipairs(rows) do
+                    local record = history[i]
+                    if record then
+                        local entry, spot
+                        entry = record.entry
+                        for _, candidate in ipairs(spots) do if candidate.id == record.spotID then spot = candidate; break end end
+                        local total = (entry.coinsCopper or 0) + (entry.vendorCopper or 0) + (entry.auctionNetCopper or 0)
+                        local perHour = entry.seconds > 0 and total * 3600 / entry.seconds / 10000 or 0
+                        local dateText = entry.capturedAt and date("%d/%m %H:%M", entry.capturedAt) or "Fecha n/d"
+                        row:SetText(("|cffffd15c%s|r · %s\n%s · %s · %.2f oro/h · %d bajas"):format(
+                            dateText, spot and spot.name or record.spotID, entry.level and ("Nv. " .. entry.level) or "Nv. n/d",
+                            (entry.seconds / 60) .. " min", perHour, entry.deaths or 0))
+                        row:Show()
+                    else row:SetText(""); row:Hide() end
+                end
+            end
+            journal:SetScript("OnShow", guard("Historial", render))
+        end
+        if top then top:Hide() end
+        journal:Show()
+    end
+
     local function addMinimapButton()
         if minimapButton then return true end
         if not Minimap then return false end
@@ -447,26 +524,27 @@ function navigation.setup(spots, ui, actions)
         rim:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
         minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
 
-        menu = panel(UIParent, 184, 155)
+        menu = panel(UIParent, 184, 183)
         menu:SetFrameStrata("DIALOG")
         menu:EnableMouse(true)
         menu:SetClampedToScreen(true)
         menu:SetPoint("TOPRIGHT", minimapButton, "BOTTOMLEFT", 2, 2)
         menu:Hide()
         label(menu, "GameFontNormal", 13, -11, 158):SetText("Tu Farmeo Forever")
-        button(menu, "Top farmeos", 160, 12, 96, showTop)
-        button(menu, "Buscar farmeos", 160, 12, 68, function()
+        button(menu, "Top farmeos", 160, 12, 124, showTop)
+        button(menu, "Buscar farmeos", 160, 12, 96, function()
             menu:Hide()
             if help then help:Hide() end
             if top then top:Hide() end
             actions.search()
         end)
-        button(menu, "Sesión de farmeo", 160, 12, 40, function()
+        button(menu, "Sesión de farmeo", 160, 12, 68, function()
             menu:Hide()
             if help then help:Hide() end
             if top then top:Hide() end
             actions.session()
         end)
+        button(menu, "Historial", 160, 12, 40, showJournal)
         button(menu, "Cómo empezar", 160, 12, 12, showHelp)
         minimapButton:SetScript("OnClick", guard("Menú del minimapa", function()
             if GameTooltip:IsOwned(minimapButton) then GameTooltip:Hide() end
@@ -486,5 +564,5 @@ function navigation.setup(spots, ui, actions)
         return true
     end
 
-    return showTop, addMinimapButton, showHelp
+    return showTop, addMinimapButton, showHelp, showJournal
 end

@@ -127,6 +127,17 @@ function lootNames.name(id, clientName)
     if items[id] then return items[id][1] end
 end
 
+function lootNames.find(query)
+    if type(query) ~= "string" then return end
+    local needle = query:lower():gsub("[%p%c]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    for id, names in pairs(items) do
+        for _, candidate in ipairs(names) do
+            local normalized = candidate:lower():gsub("[%p%c]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+            if normalized == needle then return id, names[1] end
+        end
+    end
+end
+
 function lootNames.quoteID(item)
     -- Some older catalogs used the ID for Long Soft Tail on a Bristly Whisker quote.
     if item.link then return tonumber(item.link:match("item:(%d+)")) or item.id end

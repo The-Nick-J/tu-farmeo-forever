@@ -1,0 +1,24 @@
+Fuentes de tasas y precios unitarios de vendedor
+
+Datos consultados el 30 de noviembre de 2026. Las tablas seleccionan NPCs representativos, convierten recuentos a unidades esperadas por baja y omiten botín de misión identificado. La distribución de enemigos de una ruta puede diferir de la muestra. Las monedas se incluyen cuando la fuente las registró. La referencia por hora usa el ritmo indicado en cada ficha.
+
+OnlineDrops.lua
+- Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables, CC BY-SA 4.0. Recuento solo y botín por NPC, filtrados y agregados para farmeos. Consultar el README de datos para los avisos de los aportes importados: https://github.com/valcheffnet/DropTables/blob/main/data/README.md
+- Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0. Builds de producción 1.60.1.70790 a 1.60.1.71139, filtrados y agregados. https://github.com/JIVESCORP/eg-link-output-wowf
+- Data from Everloot (https://everloot.app), CC BY-SA 4.0. Tasas observadas de la API del 30 de noviembre, filtradas por NPC. En los registros sin tamaño de pila se usa una unidad por caída. https://everloot.app/docs/api/data-files
+- ForeverDB, observaciones de Plains Coyote. https://www.foreverdb.app/en/forever/npcs/259267/plains-coyote
+- TheWoWDB, observaciones de Plaguebat. https://thewowdb.com/wow-forever/drop-rates/
+- Forever Drop Rate, aperturas de almejas con perla dorada. https://www.foreverdroprate.com/items/13926
+
+Todo material adaptado de las fuentes CC BY-SA en OnlineDrops.lua se ofrece bajo CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+
+ClassicReference.lua
+- Tasas de referencia de vMaNGOS Classic 1.12 (GPLv2) a través de https://github.com/gBlaku/wow-forever-kb y tablas de desuello de TheWoWDB y MetaForge.
+- Los porcentajes Classic se muestran como una referencia histórica sin confirmar para WoW Forever. Se supone una unidad para las tasas cuyo tamaño de pila no figura. https://thewowdb.com/wow-forever/npc/black-dragonspawn-7040/ · https://metaforge.app/wow-forever/database/trade-goods/devilsaur-leather
+- Tasas adaptadas y filtradas de vMaNGOS. https://github.com/vmangos/core · https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Precios de vendedor de referencia y vínculo a la casa de subastas
+- Valores de vendedor y atributos de los objetos extraídos de los archivos del cliente de WoW Forever por WoW Forever Armory. https://github.com/gBlaku/wow-forever-kb
+- El cliente del jugador tiene prioridad para el valor de vendedor. Los precios de subasta proceden de la API local de Auctionator.
+
+- Observaciones de Costa Oscura: https://www.foreverdroprate.com/mobs/2336 y https://www.foreverdroprate.com/mobs/2338

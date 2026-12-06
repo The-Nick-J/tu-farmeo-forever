@@ -140,7 +140,7 @@ local function marketBlock(top, width, spot)
     top = top + label(reference, "GameFontNormalSmall", model.classic and palette.warning or palette.accent,
         padding, top, inner) + 5
     icon(icons.coin, padding, top + 2, 18)
-    top = top + label("≈ " .. amount(total) .. " oro/h", "GameFontNormalLarge", palette.gold,
+    top = top + label("≈ " .. amount(total) .. " oro/h potencial", "GameFontNormalLarge", palette.gold,
         padding + 24, top, inner - 24) + 9
 
     local cell = (inner - 12) / 3
@@ -150,13 +150,18 @@ local function marketBlock(top, width, spot)
     top = top + 50
 
     local pace = ("%d %s/h"):format(model.pace, model.skinning and "desuellos" or "bajas")
-    local basis = model.classic and "Tasas sin confirmar en Forever"
-        or ("%d saqueos%s"):format(model.sample, model.sample < 30 and " · muestra pequeña" or "")
+    local basis = model.classic and "Referencia histórica · sin muestra de Forever"
+        or model.sample and (("%d saqueos%s"):format(model.sample, model.sample < 30 and " · muestra pequeña" or ""))
+        or "Muestra de botín sin confirmar"
     top = top + label(pace .. " de referencia · " .. basis,
         "GameFontHighlightSmall", palette.muted, padding, top, inner) + 4
 
     local flags = {}
     if estimate.missing > 0 then flags[#flags + 1] = ("%d sin precio · parcial"):format(estimate.missing) end
+    if model.sample and model.sample > 0 then
+        local confidence = model.sample < 15 and "baja" or model.sample < 50 and "media" or "alta"
+        flags[#flags + 1] = ("Muestra %d · confianza %s"):format(model.sample, confidence)
+    end
     if model.skinning then flags[#flags + 1] = "Requiere Desuello" end
     if model.containers then flags[#flags + 1] = "Incluye almejas" end
     if #flags > 0 then

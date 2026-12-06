@@ -1,7 +1,8 @@
 local _, addon = ...
 local spots
-local showTop, addMinimapButton, showHelp, minimapReady
+local showTop, addMinimapButton, showHelp, showJournal, minimapReady
 local catalog, market, hover = addon.catalog, addon.market, addon.hover
+local lootNames = addon.lootNames
 local db, selected
 local session = addon.session
 
@@ -9,6 +10,29 @@ local function playerCharacter()
     local character = UnitGUID and UnitGUID("player")
     if issecretvalue and issecretvalue(character) then return end
     return character
+end
+local function professionStatus(requirement)
+    if not (GetProfessions and GetProfessionInfo) then return end
+    local ok, first, second, third, fourth = pcall(GetProfessions)
+    if not ok then return end
+    local skills = {}
+    for _, index in pairs({first, second, third, fourth}) do
+        if index then
+            local ok, _, _, rank, _, _, _, skillLine = pcall(GetProfessionInfo, index)
+            if ok and type(skillLine) == "number" then skills[skillLine] = tonumber(rank) or 0 end
+        end
+    end
+    local text = tostring(requirement or ""):lower()
+    if text:find("pesca", 1, true) and not skills[356] then return end
+    local minimum = tonumber(text:match("(%d+)%s+de%s+pesca")) or 0
+    if text:find("minería", 1, true) and text:find("herboristería", 1, true) then
+        return (skills[186] or 0) > 0 or (skills[182] or 0) > 0
+    elseif text:find("herboristería", 1, true) then return (skills[182] or 0) > 0
+    elseif text:find("minería", 1, true) then return (skills[186] or 0) > 0
+    elseif text:find("desuello", 1, true) then return (skills[393] or 0) > 0
+    elseif text:find("pesca", 1, true) then return (skills[356] or 0) >= minimum
+    end
+    return nil
 end
 local gold = {1, .78, .42}
 local lastError = {}
@@ -81,7 +105,7 @@ local function button(parent, title, width, x, y, callback)
 end
 
 local hud, title, zoneLabel, details, timeValue, moneyValue, status, startButton, detailsButton
-local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout
+local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout, goalButton, goalPopup
 local showSearch, openSpotMap
 local detailsOpen, hudTicker = false, nil
 local lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, personalSummary
@@ -263,7 +287,7 @@ local function showReward(value, coins, streak, special, coinsSpecial)
 end
 
 local function refreshTimer(force)
-    local total, elapsed, paused = session.live()
+    local total, elapsed, paused, pauseReason = session.live()
     local saved = false
     local spot = spots[selected]
     if not total then
@@ -286,7 +310,8 @@ local function refreshTimer(force)
     if not motion then displayCoins(copper) end
     local partial = total and (not total.available or total.skipped > 0 or total.missing > 0)
     local state = saved and "Última sesión guardada"
-        or (paused and "Pausada · gestión" or (total and "En curso" or "Lista para iniciar"))
+        or (paused and (pauseReason == "ausencia" and "Pausada · AFK" or "Pausada · gestión")
+            or (total and "En curso" or "Lista para iniciar"))
     if partial then
         state = state .. " · Registro parcial"
     elseif total and total.vendor + total.auction > 0 then
@@ -294,6 +319,16 @@ local function refreshTimer(force)
     end
     if saved and total.best then
         state = "Guardada · Mejor recogida " .. coinText(total.best, 12, true) .. (partial and " · Parcial" or "")
+    end
+    if db.goalGoldCopper then
+        state = state .. (" · Meta %.1f/%.1f oro"):format(copper / 10000, db.goalGoldCopper / 10000)
+    elseif db.goalItemID then
+        local count = total and total.lootByID and total.lootByID[db.goalItemID] or 0
+        if saved and total and total.loot then
+            count = 0
+            for _, item in pairs(total.loot) do if item.itemID == db.goalItemID then count = count + (item.quantity or 0) end end
+        end
+        state = state .. (" · Meta %d/%d %s"):format(count, db.goalItemCount or 0, db.goalItemName or "")
     end
     setTextIfChanged(status, state)
     if saved ~= savedStyle then
@@ -306,7 +341,7 @@ local function refreshTimer(force)
         local text = ("%s\n%s\n\n%s"):format(addon.enemyNames.targetText(spot), spot.loot, personalSummary)
         if total then
             local hourly = elapsed >= 1 and (copper * .36 / elapsed) or 0
-            text = text .. ("\n\nMonedas %.4f · Vendedor %.4f · Subasta %.4f\n%.2f oro/h · %d objetos · %d sin valor"):format(
+            text = text .. ("\n\nMonedas recogidas %.4f · Vendedor %.4f · AH neta potencial %.4f\n%.2f oro/h potencial · %d objetos · %d sin valor"):format(
                 total.coins / 10000, total.vendor / 10000, total.auction / 10000, hourly, total.quantity, total.missing)
         end
         if setTextIfChanged(details, text) or force then
@@ -451,18 +486,24 @@ local function buildHUD()
     button(volumePopup, "Probar", 62, 72, 6, function() playRewardSound(true, true) end)
     volumePopup:Hide()
 
-    startButton = button(hud, "Iniciar", 72, 14, 11, function()
+    startButton = button(hud, "Iniciar", 58, 14, 11, function()
         clearReward()
-        if session.running() then session.stop() else session.start(spots[selected].id) end
+        if session.running() then session.stop() else
+            local _, class = UnitClass("player")
+            session.start(spots[selected].id, {character = playerCharacter(), level = UnitLevel("player"), class = class})
+        end
         detailsOpen = false
         refresh()
     end)
-    button(hud, "Ir al mapa", 72, 91, 11, function() openSpotMap(spots[selected]) end)
-    detailsButton = button(hud, "Detalles", 72, 168, 11, function()
+    button(hud, "Mapa", 58, 76, 11, function() openSpotMap(spots[selected]) end)
+    detailsButton = button(hud, "Detalles", 66, 138, 11, function()
         detailsOpen = not detailsOpen
         refresh()
     end)
-    effectsButton = button(hud, "FX: Sí", 72, 245, 11, function()
+    goalButton = button(hud, "Meta", 54, 208, 11, function()
+        if goalPopup then goalPopup:SetShown(not goalPopup:IsShown()) end
+    end)
+    effectsButton = button(hud, "FX: Sí", 54, 266, 11, function()
         local enabled = db.rewardEffects ~= false or db.rewardSound ~= false
         db.rewardEffects, db.rewardSound = not enabled, not enabled
         if enabled then clearReward(); refreshTimer(true) end
@@ -476,6 +517,23 @@ local function buildHUD()
     end)
     effectsButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
     syncEffectsButton()
+
+    goalPopup = panel(UIParent, 230, 166)
+    goalPopup:SetFrameStrata("DIALOG")
+    goalPopup:SetClampedToScreen(true)
+    goalPopup:SetPoint("BOTTOMLEFT", goalButton, "TOPLEFT", -150, 8)
+    makeLabel(goalPopup, "GameFontNormal", 12, -12, 202):SetText("Meta de farmeo")
+    local hint = makeLabel(goalPopup, "GameFontHighlightSmall", 12, -38, 205)
+    hint:SetText("Usa /tf meta oro 50 o /tf meta objeto Tierra elemental 10")
+    hint:SetSpacing(2)
+    local clearGoal = button(goalPopup, "Borrar meta", 92, 12, 10, function()
+        db.goalGoldCopper, db.goalItemID, db.goalItemName, db.goalItemCount = nil, nil, nil, nil
+        goalPopup:Hide(); refreshTimer(true)
+    end)
+    clearGoal:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:SetText("Quitar la meta actual"); GameTooltip:Show()
+    end)
+    goalPopup:Hide()
 
     reward = CreateFrame("Frame", nil, hud)
     reward:SetSize(356, 94)
@@ -648,7 +706,7 @@ local function buildMap()
     overlay:SetAllPoints()
     overlay:EnableMouse(false)
     local watcher = CreateFrame("Frame", nil, map)
-    local hovered, markerHover, tooltipMarketRevision, focus, focusBounds
+    local hovered, markerHover, tooltipMarketRevision, focus, focusArea, focusBounds
     local banner = panel(map, 372, 32)
     banner:SetPoint("BOTTOMLEFT", map.ScrollContainer or map, "BOTTOMLEFT", 12, 32)
     banner:SetFrameStrata("DIALOG")
@@ -841,7 +899,7 @@ local function buildMap()
                 anchor = anchor,
                 coords = {left + rx, top + ry, rx, ry}, spot = spot, index = index, area = areaIndex,
                 outline = outline, bands = 56, first = not first,
-                fillFile = mark.fill and "Interface\\AddOns\\TuFarmeoForeverLocal\\" .. mark.fill,
+                fillFile = mark.fill and "Interface\\AddOns\\TuFarmeoForever\\Data\\" .. mark.fill,
                 kind = mark.kind, radiusX = mark.radiusX, radiusY = mark.radiusY,
                 left = left, right = right, top = top, bottom = bottom,
             }
@@ -1021,6 +1079,7 @@ local function buildMap()
     local visibleMap, lastAPI, lastProject, lastWidth, lastHeight, lastViewWidth, lastLevel, lastScale
     local lastLeft, lastTop, lastRight, lastBottom, lastHidden
     local focusDirty
+    local hoverGeometryRevision, lastHitRevision, lastCursorX, lastCursorY, lastHit = 0, -1, nil, nil, nil
     local revision = 0
     local function updateRegions(mapID, api, width, height, viewWidth, level, scale, left, top, right, bottom)
         local projection = api and api.WorldFromMap
@@ -1041,6 +1100,7 @@ local function buildMap()
             or viewWidth ~= lastViewWidth or level ~= lastLevel
             or left ~= lastLeft or top ~= lastTop or right ~= lastRight or bottom ~= lastBottom
             or focusDirty or db.hideMapSpots ~= lastHidden then
+            hoverGeometryRevision = hoverGeometryRevision + 1
             for i = #detailed, 1, -1 do detailed[i] = nil end
             local focusVisible = focus and mapID == focus.map
             if focus and not focusBounds and api and not focusVisible and left then
@@ -1050,7 +1110,7 @@ local function buildMap()
             local padX, padY = 22 / (width * scale), 22 / (height * scale)
             for _, region in ipairs(active) do
                 local g = region.geometry
-                local focused = region.spot == focus
+                local focused = region.spot == focus and (not focusArea or region.area == focusArea)
                 local enabled = focused or not db.hideMapSpots
                 local zoomed = g and (focused or not api or width * scale * g.sx >= viewWidth * .8)
                 local showArt = enabled and zoomed and region.kind ~= "entrance" and (not left or
@@ -1130,39 +1190,48 @@ local function buildMap()
             return
         end
         markerHover = nil
-        local hit
-        if #detailed > 0 then
-            local x, y
-            if api and api.CursorPosition then
-                local u, v = api.CursorPosition()
-                if u and v then x, y = api.MapFromWorld(mapID, u, v) end
-            elseif map.GetNormalizedCursorPosition and (not map.IsCanvasMouseFocus or map:IsCanvasMouseFocus()) then
-                x, y = map:GetNormalizedCursorPosition()
-            end
-            if x and y then
-                for _, region in ipairs(detailed) do
-                    if contains(region, x, y) then hit = region; break end
+        local cursorX, cursorY = GetCursorPosition()
+        local cursorChanged = cursorX ~= lastCursorX or cursorY ~= lastCursorY
+        local geometryChanged = lastHitRevision ~= hoverGeometryRevision
+        local hit = lastHit
+        if cursorChanged or geometryChanged then
+            lastCursorX, lastCursorY, lastHitRevision = cursorX, cursorY, hoverGeometryRevision
+            hit = nil
+            if #detailed > 0 then
+                local x, y
+                if api and api.CursorPosition then
+                    local u, v = api.CursorPosition()
+                    if u and v then x, y = api.MapFromWorld(mapID, u, v) end
+                elseif map.GetNormalizedCursorPosition and (not map.IsCanvasMouseFocus or map:IsCanvasMouseFocus()) then
+                    x, y = map:GetNormalizedCursorPosition()
+                end
+                if x and y then
+                    for _, region in ipairs(detailed) do
+                        if contains(region, x, y) then hit = region; break end
+                    end
                 end
             end
+            lastHit = hit
         end
         showTooltip(hit)
     end))
-    local function setFocus(spot)
-        if spot ~= focus then
+    local function setFocus(spot, areaIndex)
+        if spot ~= focus or areaIndex ~= focusArea then
             focusDirty = true
             banner:Hide()
         end
-        focus, focusBounds, markerHover = spot, nil, nil
+        focus, focusArea, focusBounds, markerHover = spot, areaIndex, nil, nil
         if spot then
             local left, top, right, bottom = math.huge, math.huge, -math.huge, -math.huge
             for _, region in ipairs(regionsByMap[spot.map] or {}) do
-                if region.spot == spot then
+                if region.spot == spot and (not areaIndex or region.area == areaIndex) then
                     left, top = math.min(left, region.left), math.min(top, region.top)
                     right, bottom = math.max(right, region.right), math.max(bottom, region.bottom)
                 end
             end
             if left < right and top < bottom then focusBounds = {left, top, right, bottom} end
-            bannerText:SetText((focusBounds and "Farmeo en el mapa · " or "Farmeo sin marca · ") .. spot.name)
+            local suffix = areaIndex and (" · Sector " .. areaIndex) or ""
+            bannerText:SetText((focusBounds and "Farmeo en el mapa · " or "Farmeo sin marca · ") .. spot.name .. suffix)
         end
         syncVisibility()
         return focusBounds
@@ -1196,15 +1265,25 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
             if spot.id == previous then selected = index; break end
         end
         market.init(report)
-        session.init(db.sessions, guard, showReward)
+        session.init(db.sessions, guard, showReward, db, playerCharacter())
         buildHUD()
         openSpotMap = addon.navigation.mapAction(prepareMap, report)
-        showTop, addMinimapButton, showHelp = addon.navigation.setup(spots,
+        showTop, addMinimapButton, showHelp, showJournal = addon.navigation.setup(spots,
             {panel = panel, label = makeLabel, button = button, guard = guard},
             {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch,
                 session = function() selectSpot(selected) end,
                 closeSearch = function() if search then search:Hide() end end,
-                combatHistory = function() return db.sessions, playerCharacter(), session.revision end})
+                combatHistory = function() return db.sessions, playerCharacter(), session.revision end,
+                personalRate = function(spot, level, class)
+                    return session.personalRate(db.sessions, spot.id, playerCharacter(), level, class)
+                end,
+                history = function() return session.history(db.sessions, playerCharacter(), 8) end,
+                isCrowded = function(spotID)
+                    local stamp = db.crowdedSpots and db.crowdedSpots[spotID]
+                    local age = stamp and GetServerTime() - stamp
+                    return age and age >= 0 and age < 1800 or false
+                end,
+                professionStatus = professionStatus})
         SLASH_TUFARMEOFOREVER1 = "/tf"
         SlashCmdList.TUFARMEOFOREVER = guard("/tf", function(message)
             if message:match("^%s*sonido%s+probar%s*$") then
@@ -1227,15 +1306,50 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 return
             end
             if message:match("^%s*top%s*$") then showTop(); return end
+            if message:match("^%s*historial%s*$") then if showJournal then showJournal() end; return end
+            local crowded = message:match("^%s*competido%s+(%a+)%s*$")
+            if crowded == "on" or crowded == "off" then
+                db.crowdedSpots = db.crowdedSpots or {}
+                if crowded == "on" then db.crowdedSpots[spots[selected].id] = GetServerTime()
+                else db.crowdedSpots[spots[selected].id] = nil end
+                print(("Tu Farmeo Forever · %s marcado como %s durante 30 minutos."):format(
+                    spots[selected].name, crowded == "on" and "concurrido" or "libre"))
+                if showTop and TuFarmeoForeverTop and TuFarmeoForeverTop:IsShown() then showTop() end
+                return
+            end
             if message:match("^%s*ayuda%s*$") then showHelp(); return end
+            local goal = message:match("^%s*meta%s+(.+)$")
+            if goal then
+                if goal:match("^borrar%s*$") then
+                    db.goalGoldCopper, db.goalItemID, db.goalItemName, db.goalItemCount = nil, nil, nil, nil
+                    print("Tu Farmeo Forever · meta borrada."); refreshTimer(true); return
+                end
+                local amount = goal:match("^oro%s+(%d+)$")
+                if amount and tonumber(amount) > 0 then
+                    db.goalGoldCopper, db.goalItemID, db.goalItemName, db.goalItemCount = tonumber(amount) * 10000, nil, nil, nil
+                    print(("Tu Farmeo Forever · meta fijada en %s oro."):format(amount)); refreshTimer(true); return
+                end
+                local itemName, count = goal:match("^objeto%s+(.+)%s+(%d+)$")
+                local itemID, localized
+                if itemName then itemID, localized = lootNames.find(itemName) end
+                if itemID and tonumber(count) > 0 then
+                    db.goalGoldCopper, db.goalItemID, db.goalItemName, db.goalItemCount = nil, itemID, localized, tonumber(count)
+                    print(("Tu Farmeo Forever · meta fijada: %d × %s."):format(tonumber(count), localized)); refreshTimer(true); return
+                end
+                print("Tu Farmeo Forever · uso: /tf meta oro 50 | /tf meta objeto Tierra elemental 10 | /tf meta borrar")
+                return
+            end
             if message:match("^%s*buscar%s*$") then showSearch(); return end
             if message:match("^%s*diagnostico%s*$") then
                 local api = _G.OpenMapAPI
                 local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
                 local stitched = api and api.IsStitched and api.IsStitched()
+                local metadata = _G.TuFarmeoForeverDataMeta or {}
                 print(("Tu Farmeo Forever · mapa: %s (%s) · modo: %s · marcas: %s · farmeos: %d · marcas calibradas: %d"):format(
                     mapReady and "listo" or "pendiente", tostring(mapID or "?"),
                     stitched and "OpenMap continuo" or "base", db.hideMapSpots and "ocultas" or "visibles", #spots, mapOutlineCount or 0))
+                print(("Tu Farmeo Forever · datos: %s · build Forever %s · catálogo integrado %d rutas"):format(
+                    tostring(metadata.catalog or "n/d"), tostring(metadata.clientBuild or "n/d"), #(_G.TuFarmeoForeverLocalCatalog or {})))
                 print("Tu Farmeo Forever · Auctionator: " .. (market.auctionatorAvailable() and "conectado" or "no disponible"))
                 return
             end
