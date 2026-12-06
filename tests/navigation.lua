@@ -222,13 +222,13 @@ assert(#visibleMarkers() == 0 and not banner("Farmeo en el mapa · Sectores"):Is
 click(topRow("Otra ruta"), "RightButton")
 local hud
 for _, frame in ipairs(UIParent.children) do
-    if child(frame, "Button", "Ir al mapa") then hud = frame; break end
+    if child(frame, "Button", "Mapa") then hud = frame; break end
 end
 assert(hud and hud:IsShown() and TuFarmeoForeverDB.selected == "Otra ruta")
 local start = assert(child(hud, "Button", "Iniciar"))
 click(start)
 assert(start:GetText() == "Detener")
-click(child(hud, "Button", "Ir al mapa"))
+click(child(hud, "Button", "Mapa"))
 tick()
 assert(start:GetText() == "Detener" and hud:IsShown() and TuFarmeoForeverDB.selected == "Otra ruta")
 assert(#visibleMarkers() == 1 and banner("Farmeo en el mapa · Otra ruta"):IsVisible())
@@ -254,7 +254,7 @@ closeTo(map.pan[3], .5)
 
 -- An entrance from the catalogue keeps its actual location when reached from the HUD.
 click(start)
-click(child(hud, "Button", "Ir al mapa"))
+click(child(hud, "Button", "Mapa"))
 tick()
 assert(targetMap == 20 and not addon.session.running() and TuFarmeoForeverDB.selected == "Otra ruta")
 map.mapID = targetMap
@@ -265,7 +265,7 @@ map.mapID, view.scale, view.scrollX, view.scrollY = 40, 1, .5, .5
 tick()
 click(assert(visibleMarkers()[1]))
 assert(TuFarmeoForeverDB.selected == "Entrada")
-click(child(hud, "Button", "Ir al mapa"))
+click(child(hud, "Button", "Mapa"))
 tick()
 closeTo(map.pan[2], .78)
 closeTo(map.pan[3], .24)

@@ -162,7 +162,8 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
         local value = estimate(spot)
         local model = value and value.model
         local hasPersonal, personalGPH, personalCount, personalSeconds
-        if personalRate then
+        -- The session identifies the route, not any one sector.
+        if personalRate and firstArea == 0 then
             personalGPH, personalCount, personalSeconds = personalRate(spot, level, class)
             hasPersonal = finite(personalGPH) and personalGPH >= 0 and personalCount and personalCount > 0
         end
@@ -210,7 +211,6 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
                             or not hasLoot and "Valor del botín pendiente"
                         if not hasLevels then entry.reason = "Nivel enemigo sin confirmar" end
                         if loot then entry.reason = entry.reason and (entry.reason .. " · " .. loot) or loot end
-                        if hasPersonal then entry.reason = "Ritmo personal medido, modelo pendiente" end
                         unscored[#unscored + 1] = entry
                     end
                 end

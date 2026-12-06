@@ -4,7 +4,7 @@ addon.session = session
 
 local market = addon.market
 local active, history, formats, onReward
-local persistence
+local persistence, characterAtInit
 local lastLineIDs, recentLines, recentIndex = {}, {}, 0
 local openedTransactions = {}
 local transactionEvents = {
@@ -344,7 +344,7 @@ function session.personalRate(sessionsBySpot, spotID, character, level, class)
             seconds, copper, count = seconds + entry.seconds, copper + value, count + 1
         end
     end
-    if seconds >= 300 and count > 0 then return copper * 3600 / seconds, count, seconds end
+    if seconds >= 300 and count > 0 then return copper * 3600 / seconds / copperPerGold, count, seconds end
 end
 
 function session.history(sessionsBySpot, character, limit)
@@ -363,17 +363,14 @@ function session.history(sessionsBySpot, character, limit)
     return entries
 end
 
-function session.stop()
-    if not active then return end
-    flushReward(active, false)
+local function snapshotEntry(duration, pausedDuration, capturedAt)
     local revision = market.revision
     local final = totals(true)
     if revision ~= market.revision then final = totals(true) end
-    local duration, pausedDuration = elapsedTime(active)
-    local entry = {
+    return {
         capture = "loot", seconds = math.max(1, math.floor(duration + .5)),
         pausedSeconds = math.floor(pausedDuration + .5),
-        capturedAt = GetServerTime and GetServerTime() or nil,
+        capturedAt = capturedAt,
         character = active.character, level = active.level, class = active.class, profession = active.profession,
         deaths = active.deaths or 0,
         direct = (final.coins + final.vendor) / copperPerGold, auction = final.auction / copperPerGold,
@@ -382,24 +379,48 @@ function session.stop()
         noAuctionQuantity = final.noAuction, skipped = final.skipped, captureAvailable = final.available,
         bestRewardCopper = active.bestReward > 0 and active.bestReward or nil,
     }
-    local spotID = active.spotID
+end
+
+local function archive(spotID, entry)
     history[spotID] = history[spotID] or {}
     table.insert(history[spotID], entry)
-    if persistence then persistence.activeSession = nil end
     session.revision = session.revision + 1
+end
+
+function session.stop()
+    if not active then return end
+    flushReward(active, false)
+    local duration, paused = elapsedTime(active)
+    local entry = snapshotEntry(duration, paused, GetServerTime and GetServerTime())
+    archive(active.spotID, entry)
     active = nil
     return entry
 end
 
-local function restoreSession(saved, character)
+local function restoreSession(character)
+    local saved = persistence and persistence.activeSession
     if type(saved) ~= "table" or type(saved.state) ~= "table" then return end
     local state, now = saved.state, GetServerTime and GetServerTime()
-    if not now or type(saved.savedAt) ~= "number" or now - saved.savedAt < 0 or now - saved.savedAt > 900
-        or state.character ~= character or type(state.spotID) ~= "string" then return end
-    state.pausedSeconds = tonumber(state.pausedSeconds) or 0
-    state.started = GetTime() - math.max(0, tonumber(state.elapsed) or 0) - state.pausedSeconds
-    state.pausedAt = nil
+    if type(state.spotID) ~= "string" then return end
+    if not character and state.character then return end -- UnitGUID may not be ready until PLAYER_LOGIN.
+    persistence.activeSession = nil
+    local elapsed, paused = math.max(0, tonumber(state.elapsed) or 0), math.max(0, tonumber(state.pausedSeconds) or 0)
+    local resume = character and state.character == character and now and type(saved.savedAt) == "number"
+        and now - saved.savedAt >= 0 and now - saved.savedAt <= 900
     state.items = type(state.items) == "table" and state.items or {}
+    state.coins, state.skipped = tonumber(state.coins) or 0, tonumber(state.skipped) or 0
+    state.bestReward = tonumber(state.bestReward) or 0
+    if not resume then
+        active = state -- Older beta snapshots did not store the final history entry.
+        local entry = type(saved.entry) == "table" and saved.entry
+            or snapshotEntry(elapsed, paused, saved.savedAt)
+        archive(state.spotID, entry)
+        active = nil
+        return
+    end
+    state.pausedSeconds = paused
+    state.started = GetTime() - elapsed - paused
+    state.pausedAt = nil
     state.lines, state.batch, state.lastPickup = {}, nil, nil
     state.values, state.coinValues, state.valueIndex, state.coinIndex = {}, {}, 0, 0
     state.afk = UnitIsAFK and UnitIsAFK("player") or false
@@ -413,17 +434,23 @@ end
 
 function session.init(sessions, guard, reward, savedState, character)
     history, formats, onReward = sessions, loadFormats(), reward and guard("Aviso de botín", reward)
-    persistence = savedState
+    persistence, characterAtInit = savedState, character
     local events = CreateFrame("Frame")
     local lootOK, lootRegistered = pcall(events.RegisterEvent, events, lootEvent)
     local moneyOK, moneyRegistered = pcall(events.RegisterEvent, events, moneyEvent)
     session.eventsAvailable = lootOK and lootRegistered ~= false and moneyOK and moneyRegistered ~= false
-    if persistence then restoreSession(persistence.activeSession, character) end
+    restoreSession(character)
+    events:RegisterEvent("PLAYER_LOGIN")
     events:RegisterEvent("PLAYER_LOGOUT")
     pcall(events.RegisterEvent, events, "PLAYER_DEAD")
     pcall(events.RegisterEvent, events, "PLAYER_FLAGS_CHANGED")
     for event in pairs(transactionEvents) do events:RegisterEvent(event) end
     events:SetScript("OnEvent", guard("Sesión", function(_, event, text, ...)
+        if event == "PLAYER_LOGIN" then
+            local guid = UnitGUID and plain(UnitGUID("player")) or characterAtInit
+            if not active then restoreSession(guid) end
+            return
+        end
         local transaction = transactionEvents[event]
         if transaction then
             openedTransactions[transaction] = event:sub(-7) ~= "_CLOSED" and true or nil
@@ -446,13 +473,17 @@ function session.init(sessions, guard, reward, savedState, character)
         if event == "PLAYER_LOGOUT" then
             flushReward(active, false)
             local elapsed, paused = elapsedTime(active)
-            if persistence then
-                persistence.activeSession = {savedAt = GetServerTime and GetServerTime() or 0, state = {
+            local savedAt = GetServerTime and GetServerTime()
+            local entry = snapshotEntry(elapsed, paused, savedAt)
+            if persistence and savedAt and active.character then
+                persistence.activeSession = {savedAt = savedAt, entry = entry, state = {
                     spotID = active.spotID, character = active.character, level = active.level, class = active.class,
                     profession = active.profession, elapsed = elapsed, pausedSeconds = paused,
                     coins = active.coins, items = active.items, skipped = active.skipped,
                     bestReward = active.bestReward, deaths = active.deaths, available = active.available,
                 }}
+            else
+                archive(active.spotID, entry)
             end
             active = nil
             return

@@ -276,3 +276,64 @@ runPending()
 assert(#rewards == 8)
 
 print("OK: captura esMX, variantes, duplicados, transacciones, carga de ítems, historial y escaneo de Auctionator")
+
+-- Exercise full logout/login cycles with persisted variables and a reset session module.
+local savedState = {}
+local function boot(character)
+    frames = {}
+    assert(loadfile("Session.lua"))("TuFarmeoForever", addon)
+    session = addon.session
+    session.init(history, function(_, fn) return fn end, nil, savedState, character)
+end
+
+boot("fixture")
+session.start("recarga", {character = "fixture", level = 38, class = "HUNTER"})
+chat(money, 201, "Obtienes 1 oro")
+chat(loot, 202, single(a))
+now = now + 300
+event("PLAYER_DEAD")
+event("MAIL_SHOW")
+now = now + 20
+event("PLAYER_LOGOUT")
+assert(savedState.activeSession and not history.recarga)
+now = now + 60
+boot(nil)
+assert(not session.running() and savedState.activeSession)
+UnitGUID = function() return "fixture" end
+event("PLAYER_LOGIN")
+local restored, elapsed = session.live()
+assert(restored.coins == 10000 and restored.quantity == 1 and elapsed == 300)
+assert(not savedState.activeSession and not history.recarga)
+now = now + 10
+local resumed = session.stop()
+assert(resumed.seconds == 310 and resumed.pausedSeconds == 20 and resumed.deaths == 1)
+assert(#history.recarga == 1 and resumed.lootQuantity == 1)
+
+session.start("expirada", {character = "fixture", level = 38, class = "HUNTER"})
+chat(money, 203, "Obtienes 1 oro")
+chat(loot, 204, single(a))
+now = now + 600
+local finishedAt = GetServerTime()
+event("PLAYER_LOGOUT")
+local snapshot = assert(savedState.activeSession.entry)
+prices[a] = 4000
+now = now + 901
+boot("fixture")
+assert(not session.running() and not savedState.activeSession)
+local expired = assert(history.expirada[1])
+assert(expired.seconds == 600 and expired.capturedAt == finishedAt and expired.coinsCopper == 10000)
+assert(expired.loot[aKey].auctionUnitCopper == snapshot.loot[aKey].auctionUnitCopper)
+boot("fixture")
+assert(#history.expirada == 1)
+
+session.start("cambio", {character = "fixture", level = 38})
+chat(money, 205, "Obtienes 1 oro")
+now = now + 600
+event("PLAYER_LOGOUT")
+savedState.activeSession.entry = nil -- Simulate a checkpoint from 0.3.0-beta.1.
+boot("other")
+assert(not session.running() and not savedState.activeSession and #history.cambio == 1)
+assert(history.cambio[1].character == "fixture" and history.cambio[1].coinsCopper == 10000)
+local gph, count, seconds = session.personalRate(history, "cambio", "fixture", 38)
+assert(gph == 6 and count == 1 and seconds == 600)
+print("OK: oro/h en unidades correctas, recarga sin tiempo desconectado, historial al expirar o cambiar de personaje")

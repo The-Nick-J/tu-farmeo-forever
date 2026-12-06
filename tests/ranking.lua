@@ -47,7 +47,7 @@ local ticker, motion, after = nil, nil, {}
 C_Timer = { After = function(_, callback) after[#after + 1] = callback end,
 NewTicker = function(interval, callback, iterations)
     if interval == .05 then
-        assert(iterations == 6)
+        assert(iterations == 12)
         motion = {tick = callback, Cancel = function(self) self.cancelled = true end}
         return motion
     end
@@ -129,22 +129,22 @@ local function at(level, sessions)
 end
 
 local row35, count35 = at(35)
-assert(count35 == 1 and row35[1].spot == easy and row35[2].spot.id == "Sin nivel")
+assert(count35 == 2 and row35[1].spot == easy and row35[3].spot.id == "Sin nivel")
 local row38, count38 = at(38, TuFarmeoForeverDB.sessions)
 local row39, count39 = at(39)
 local row45, count45 = at(45)
 local measured39 = at(39, TuFarmeoForeverDB.sessions)
-assert(measured39[1].spot == hard and measured39[1].pace == 90 and measured39[1].sessions == 1)
-assert(count38 == 2 and count39 == 2 and count45 == 2)
+assert(measured39[1].spot == hard and measured39[1].pace == row39[1].pace and not measured39[1].sessions)
+assert(count38 == 3 and count39 == 3 and count45 == 3)
 assert(row38[1].spot == easy and row38[2].spot == hard and row38[2].difficulty)
 local hardWithoutRecovery = row38[2].total / (1 - row38[2].recovery)
 assert(hardWithoutRecovery > row38[1].total)
 assert(row39[1].spot == hard and row45[1].spot == hard and row45[1].total > row39[1].total)
 assert(row38[2].sessions == nil and row38[2].recovery > row38[1].recovery)
-assert(#row38 == 6 and row38[3].reason == "Nivel enemigo sin confirmar")
-assert(row38[4].reason == "Sin muestra de botín")
-assert(row38[5].reason == "Valor del botín pendiente")
-assert(row38[6].reason == "Ritmo de referencia pendiente")
+assert(#row38 == 7 and row38[4].reason == "Nivel enemigo sin confirmar")
+assert(row38[5].reason == "Sin muestra de botín")
+assert(row38[6].reason == "Valor del botín pendiente")
+assert(row38[7].reason == "Ritmo de referencia pendiente")
 
 for _, sample in ipairs({{35, row35}, {38, row38}, {39, row39}, {45, row45}}) do
     local first, second = sample[2][1], sample[2][2]
@@ -247,10 +247,18 @@ local saved = TuFarmeoForeverDB.sessions[easy.id][1]
 assert(saved.capture == "loot" and saved.seconds == 600 and saved.direct == 2 and not saved.combat)
 assert(#TuFarmeoForeverDB.sessions[easy.id] == 1 and #TuFarmeoForeverDB.sessions[hard.id] == 4)
 local stillMeasured = at(39, TuFarmeoForeverDB.sessions)
-assert(stillMeasured[1].spot == hard and stillMeasured[1].pace == 90 and stillMeasured[1].sessions == 1)
+assert(stillMeasured[1].spot == hard and stillMeasured[1].pace == row39[1].pace and not stillMeasured[1].sessions)
 assert(at(38, TuFarmeoForeverDB.sessions)[1].sessions == nil)
 SlashCmdList.TUFARMEOFOREVER("top")
-assert(firstRow.title:GetText() == easy.id and firstRow.combat:GetText():find("Ritmo estimado", 1, true))
+assert(firstRow.title:GetText() == easy.id and firstRow.combat:GetText():find("Tu dato", 1, true))
+assert(firstRow.amount:GetText():find("12.00 oro/h", 1, true))
+local split = route("Sectores", 30)
+local splitLevels = {[split.id] = {areas = {{min = 30, max = 32}, {min = 34, max = 37}}}}
+local splitRows, splitCount = rank({split}, splitLevels, 38, 24, "HUNTER",
+    function() return {model = {pace = 100}, copper = 10, vendor = 0, auction = 0} end,
+    nil, "test-character", function() return 12, 1, 600 end)
+assert(splitCount == 2 and splitRows[1].areaIndex == 1 and splitRows[2].areaIndex == 2)
+assert(not splitRows[1].personal and not splitRows[2].personal and splitRows[1].total > splitRows[2].total)
 
 SlashCmdList.TUFARMEOFOREVER("")
 assert(not hud:IsShown())
@@ -264,10 +272,10 @@ end
 after[#after]()
 local toast
 for _, frame in ipairs(hud.children) do
-    if child(frame, "FontString", "Botín recogido") then toast = frame end
+    if child(frame, "FontString", "BOTÍN") then toast = frame end
 end
 assert(toast and toast:IsShown() and motion)
-for _ = 1, 6 do motion.tick() end
+for _ = 1, 12 do motion.tick() end
 assert(child(hud, "FontString", "1 |TInterface\\MoneyFrame\\UI-GoldIcon:16:16|t  00 |TInterface\\MoneyFrame\\UI-SilverIcon:16:16|t"))
 after[#after]()
 assert(not toast:IsShown())
