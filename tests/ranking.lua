@@ -287,3 +287,51 @@ start.scripts.OnClick()
 assert(TuFarmeoForeverDB.sessions[easy.id][2].bestRewardCopper == 10000)
 
 print("OK: recuperación histórica, niveles, filtros, HUD automático y actualización de Auctionator")
+
+-- Journal keeps the saved valuation after an Auctionator update, and handles older entries.
+local function journalEntry(timestamp)
+    return {capture = "loot", character = "test-character", level = 38, seconds = 610,
+        capturedAt = timestamp, coinsCopper = 10000, vendorCopper = 10200, auctionNetCopper = 23456,
+        deaths = 2}
+end
+local latest, older = journalEntry(200), journalEntry(100)
+latest.loot = {
+    variantA = {itemID = 123, link = "|Hitem:123:1|h[Tela del águila]|h", quantity = 3,
+        totalCopper = 23456, source = "Auctionator"},
+    variantB = {itemID = 123, link = "|Hitem:123:2|h[Tela del oso]|h", quantity = 2,
+        totalCopper = 10200, source = "vendedor"},
+    unknown = {itemID = 456, quantity = 1},
+    last = {itemID = 999, quantity = 1, source = "sin valor"},
+}
+TuFarmeoForeverDB.sessions[easy.id] = {older, latest}
+date = function(_, stamp) return tostring(stamp) end
+SlashCmdList.TUFARMEOFOREVER("historial")
+local journal = assert(TuFarmeoForeverJournal)
+assert(journal:IsShown())
+local function containsText(parent, needle)
+    for _, element in ipairs(parent.children) do
+        local value = element:GetText()
+        if type(value) == "string" and value:find(needle, 1, true) then return element end
+    end
+end
+local detail = assert(containsText(journal, "Monedas recogidas: 1 o 00 p 00 c"))
+local display = detail:GetText()
+local first = assert(display:find("3 × Tela del águila · 2 o 34 p 56 c (subasta neta estimada)", 1, true))
+local second = assert(display:find("2 × Tela del oso · 1 o 02 p 00 c (vendedor)", 1, true))
+assert(first < second and display:find("Objeto #456 · sin valorar", 1, true))
+assert(display:find("Y 1 tipo más", 1, true) and not display:find("#999", 1, true))
+price = 97500
+auctionUpdate()
+SlashCmdList.TUFARMEOFOREVER("historial")
+assert(detail:GetText() == display and latest.loot.variantA.totalCopper == 23456)
+for _, row in ipairs(journal.children) do
+    if type(row.record) == "table" and row.record.entry == older then
+        assert(containsText(row, "10:10") and containsText(row, "2 muertes"))
+        row.scripts.OnClick(row)
+    end
+end
+assert(detail:GetText():find("Sin detalle de objetos", 1, true))
+TuFarmeoForeverDB.sessions[easy.id] = nil
+SlashCmdList.TUFARMEOFOREVER("historial")
+assert(detail:GetText() == "Todavía no hay sesiones guardadas.")
+print("OK: historial por sesión, variantes y precios guardados tras un escaneo")

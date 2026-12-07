@@ -227,9 +227,33 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
     return results, ranked
 end
 
+-- Journal values are snapshots, not live Auctionator quotes.
+local function journalLoot(entry)
+    local list = {}
+    for key, item in pairs(type(entry.loot) == "table" and entry.loot or {}) do
+        if type(item) == "table" and finite(item.quantity) and item.quantity > 0 then
+            local name = type(item.link) == "string" and item.link:match("|h%[([^%]]+)%]|h")
+            local value = finite(item.totalCopper) and math.max(0, item.totalCopper) or 0
+            list[#list + 1] = {name = name or (item.itemID and ("Objeto #" .. item.itemID) or "Objeto sin nombre"),
+                key = tostring(key), value = value, quantity = item.quantity, source = item.source}
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.value ~= b.value then return a.value > b.value end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.key < b.key
+    end)
+    return list
+end
+
+local function journalMoney(value)
+    local copper = finite(value) and math.max(0, math.floor(value)) or 0
+    return ("%d o %02d p %02d c"):format(math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100)
+end
+
 function navigation.setup(spots, ui, actions)
     local panel, label, button, guard = ui.panel, ui.label, ui.button, ui.guard
-        local top, menu, minimapButton, help, journal
+        local top, menu, minimapButton, help, journal, renderJournal
 
     local function playerLevel()
         return math.max(1, UnitLevel("player") or 1)
@@ -465,40 +489,83 @@ function navigation.setup(spots, ui, actions)
     local function showJournal()
         if menu then menu:Hide() end
         if not journal then
-            journal = panel(UIParent, 390, 330, "TuFarmeoForeverJournal")
+            journal = panel(UIParent, 420, 448, "TuFarmeoForeverJournal")
             journal:SetPoint("CENTER", 0, 24); journal:SetFrameStrata("DIALOG"); journal:EnableMouse(true)
             journal:SetClampedToScreen(true)
             if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = journal:GetName() end
             label(journal, "GameFontNormalLarge", 16, -16, 340):SetText("Tus últimas sesiones")
             local close = CreateFrame("Button", nil, journal, "UIPanelCloseButton")
             close:SetPoint("TOPRIGHT", -4, -4)
+            local detailTitle = label(journal, "GameFontNormal", 16, -319, 385)
+            detailTitle:SetMaxLines(1)
+            local detail = label(journal, "GameFontHighlightSmall", 16, -343, 385)
+            detail:SetMaxLines(5)
+            detail:SetSpacing(3)
+            local selectedRow
+            local function showLoot(row)
+                if selectedRow then selectedRow:UnlockHighlight() end
+                selectedRow = row and row.record and row or nil
+                if selectedRow then selectedRow:LockHighlight() end
+                local record = row and row.record
+                if not record then
+                    detailTitle:SetText("Botín guardado")
+                    detail:SetText("Todavía no hay sesiones guardadas.")
+                    return
+                end
+                local entry, lines = record.entry, {}
+                detailTitle:SetText("Botín guardado · " .. row.spotName)
+                lines[1] = "Monedas recogidas: " .. journalMoney(entry.coinsCopper)
+                local loot = journalLoot(entry)
+                if #loot == 0 then lines[2] = "Sin detalle de objetos para esta sesión." end
+                for i = 1, math.min(3, #loot) do
+                    local item = loot[i]
+                    local source = item.source == "Auctionator" and " (subasta neta estimada)"
+                        or item.source == "vendedor" and " (vendedor)" or ""
+                    local value = item.value > 0 and (journalMoney(item.value) .. source) or "sin valorar"
+                    lines[#lines + 1] = ("%d × %s · %s"):format(item.quantity, item.name, value)
+                end
+                if #loot > 3 then lines[#lines + 1] = #loot == 4 and "Y 1 tipo más" or ("Y %d tipos más"):format(#loot - 3) end
+                detail:SetText(table.concat(lines, "\n"))
+            end
             local rows = {}
             for i = 1, 8 do
-                rows[i] = label(journal, "GameFontHighlightSmall", 16, -48 - (i - 1) * 32, 355)
-                rows[i]:SetMaxLines(2)
+                local row = CreateFrame("Button", nil, journal)
+                row:SetSize(388, 32)
+                row:SetPoint("TOPLEFT", 16, -47 - (i - 1) * 32)
+                row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+                row.text = label(row, "GameFontHighlightSmall", 2, -1, 384)
+                row.text:SetMaxLines(2)
+                row:SetScript("OnClick", guard("Ver botín de sesión", showLoot))
+                rows[i] = row
             end
-            local function render()
+            renderJournal = guard("Historial", function()
                 local history = actions.history and actions.history() or {}
                 for i, row in ipairs(rows) do
                     local record = history[i]
+                    row.record = record
                     if record then
-                        local entry, spot
-                        entry = record.entry
-                        for _, candidate in ipairs(spots) do if candidate.id == record.spotID then spot = candidate; break end end
+                        local entry = record.entry
+                        row.spotName = record.spotID
+                        for _, candidate in ipairs(spots) do
+                            if candidate.id == record.spotID then row.spotName = candidate.name; break end
+                        end
                         local total = (entry.coinsCopper or 0) + (entry.vendorCopper or 0) + (entry.auctionNetCopper or 0)
-                        local perHour = entry.seconds > 0 and total * 3600 / entry.seconds / 10000 or 0
+                        local seconds = entry.seconds or 0
+                        local perHour = seconds > 0 and total * 3600 / seconds / 10000 or 0
                         local dateText = entry.capturedAt and date("%d/%m %H:%M", entry.capturedAt) or "Fecha n/d"
-                        row:SetText(("|cffffd15c%s|r · %s\n%s · %s · %.2f oro/h · %d bajas"):format(
-                            dateText, spot and spot.name or record.spotID, entry.level and ("Nv. " .. entry.level) or "Nv. n/d",
-                            (entry.seconds / 60) .. " min", perHour, entry.deaths or 0))
-                        row:Show()
-                    else row:SetText(""); row:Hide() end
+                        row.text:SetText(("|cffffd15c%s|r · %s\n%s · %d:%02d · %.2f oro/h · %d muertes"):format(
+                            dateText, row.spotName, entry.level and ("Nv. " .. entry.level) or "Nv. n/d",
+                            math.floor(seconds / 60), seconds % 60, perHour, entry.deaths or 0))
+                    end
+                    row:SetShown(record ~= nil)
                 end
-            end
-            journal:SetScript("OnShow", guard("Historial", render))
+                showLoot(rows[1])
+            end)
+            journal:SetScript("OnShow", renderJournal)
+            journal:Hide()
         end
         if top then top:Hide() end
-        journal:Show()
+        if journal:IsShown() then renderJournal() else journal:Show() end
     end
 
     local function addMinimapButton()
