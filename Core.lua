@@ -108,7 +108,7 @@ local hud, title, zoneLabel, details, timeValue, moneyValue, status, startButton
 local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout, goalButton, goalPopup
 local showSearch, openSpotMap
 local detailsOpen, hudTicker = false, nil
-local lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, personalSummary
+local lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, lastPauseReason, personalSummary
 local function setTextIfChanged(label, text)
     if label:GetText() == text then return false end
     label:SetText(text)
@@ -303,14 +303,15 @@ local function refreshTimer(force)
     local seconds = math.floor(elapsed or 0)
     local coins, skipped = total and total.coins, total and total.skipped
     if not force and seconds == lastSeconds and total == lastTotal and coins == lastCoins
-        and skipped == lastSkipped and paused == lastPaused then return end
-    lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused = seconds, total, coins, skipped, paused
+        and skipped == lastSkipped and paused == lastPaused and pauseReason == lastPauseReason then return end
+    lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, lastPauseReason = seconds, total, coins, skipped, paused, pauseReason
     local copper = total and total.coins + total.vendor + total.auction or 0
     setTextIfChanged(timeValue, ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
     if not motion then displayCoins(copper) end
     local partial = total and (not total.available or total.skipped > 0 or total.missing > 0)
     local state = saved and "Última sesión guardada"
-        or (paused and (pauseReason == "ausencia" and "Pausada · AFK" or "Pausada · gestión")
+        or (paused and (pauseReason == "manual" and "Pausada · manual"
+            or pauseReason == "ausencia" and "Pausada · AFK" or "Pausada · gestión")
             or (total and "En curso" or "Lista para iniciar"))
     if partial then
         state = state .. " · Registro parcial"
@@ -1303,6 +1304,17 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                     db.rewardSound = option == "on"
                 end
                 print(("Tu Farmeo Forever · %s %s."):format(setting, option == "on" and "activados" or "desactivados"))
+                return
+            end
+            local pause, resume = message:match("^%s*pausa%s*$"), message:match("^%s*continuar%s*$")
+            if pause or resume then
+                if not session.setManualPause(pause ~= nil) then
+                    print("Tu Farmeo Forever · no hay una sesión activa.")
+                else
+                    print(pause and "Tu Farmeo Forever · pausa manual activada. Usa /tf continuar."
+                        or "Tu Farmeo Forever · pausa manual desactivada.")
+                    refreshTimer(true)
+                end
                 return
             end
             if message:match("^%s*top%s*$") then showTop(); return end

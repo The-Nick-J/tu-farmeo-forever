@@ -337,3 +337,45 @@ assert(history.cambio[1].character == "fixture" and history.cambio[1].coinsCoppe
 local gph, count, seconds = session.personalRate(history, "cambio", "fixture", 38)
 assert(gph == 6 and count == 1 and seconds == 600)
 print("OK: oro/h en unidades correctas, recarga sin tiempo desconectado, historial al expirar o cambiar de personaje")
+
+boot("fixture")
+assert(not session.setManualPause(true))
+local afk = false
+UnitIsAFK = function() return afk end
+session.start("pausa-manual", {character = "fixture", level = 38})
+chat(money, 301, "Obtienes 1 oro")
+now = now + 30
+assert(session.setManualPause(true))
+now = now + 15
+chat(money, 302, "Obtienes 6 oro")
+chat(loot, 303, single(a))
+chat(loot, 304, secret)
+event("PLAYER_DEAD")
+local pausedTotal, pausedElapsed, isPaused, reason = session.live()
+assert(pausedTotal.coins == 10000 and pausedTotal.quantity == 0 and pausedTotal.skipped == 0)
+assert(pausedElapsed == 30 and isPaused and reason == "manual")
+event("PLAYER_LOGOUT")
+now = now + 60
+boot("fixture")
+local _, restoredTime, stillPaused, restoredReason = session.live()
+assert(restoredTime == 30 and stillPaused and restoredReason == "manual")
+now = now + 10
+event("MAIL_SHOW")
+assert(session.setManualPause(false))
+local _, mailTime, mailPaused, mailReason = session.live()
+assert(mailTime == 30 and mailPaused and mailReason == "gestión")
+afk = true
+event("PLAYER_FLAGS_CHANGED", "player")
+now = now + 5
+event("MAIL_CLOSED")
+local _, afkTime, afkPaused, afkReason = session.live()
+assert(afkTime == 30 and afkPaused and afkReason == "ausencia")
+afk = false
+event("PLAYER_FLAGS_CHANGED", "player")
+now = now + 3
+chat(money, 305, "Obtienes 1 oro")
+event("PLAYER_DEAD")
+local stopped = session.stop()
+assert(stopped.seconds == 33 and stopped.pausedSeconds == 30)
+assert(stopped.coinsCopper == 20000 and stopped.deaths == 1 and stopped.lootQuantity == 0)
+print("OK: pausa manual, botín omitido, recarga y coexistencia con AFK y correo")

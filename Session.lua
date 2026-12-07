@@ -138,7 +138,7 @@ end
 
 local function syncTransactionPause()
     if not active then return end
-    local shouldPause = next(openedTransactions) ~= nil or active.afk == true
+    local shouldPause = next(openedTransactions) ~= nil or active.afk == true or active.manualPause == true
     if shouldPause and not active.pausedAt then
         active.pausedAt = GetTime()
     elseif not shouldPause and active.pausedAt then
@@ -199,6 +199,15 @@ local function flushReward(current, notify)
     current.streak = current.lastPickup and batch.time - current.lastPickup <= 7 and current.streak + 1 or 1
     current.lastPickup = batch.time
     if notify then onReward(value, batch.coins, current.streak, special, coinsSpecial) end
+end
+
+function session.setManualPause(paused)
+    if not active then return false end
+    paused = paused == true
+    if paused and not active.manualPause then flushReward(active, false) end
+    active.manualPause = paused
+    syncTransactionPause()
+    return true
 end
 
 local function recordReward(copper, itemKey, units)
@@ -318,7 +327,8 @@ function session.live()
         active.summaryChanged = false
     end
     local elapsed = elapsedTime(active)
-    local reason = next(openedTransactions) and "gestión" or active.afk and "ausencia" or nil
+    local reason = active.manualPause and "manual" or next(openedTransactions) and "gestión"
+        or active.afk and "ausencia" or nil
     return active.totals, elapsed, active.pausedAt ~= nil, reason
 end
 
@@ -429,7 +439,8 @@ local function restoreSession(character)
     state.revision, state.activeRevision = nil, nil
     active = state
     syncTransactionPause()
-    print("Tu Farmeo Forever: sesión de farmeo reanudada tras la recarga.")
+    print(active.manualPause and "Tu Farmeo Forever: sesión recuperada en pausa manual."
+        or "Tu Farmeo Forever: sesión de farmeo reanudada tras la recarga.")
 end
 
 function session.init(sessions, guard, reward, savedState, character)
@@ -466,7 +477,7 @@ function session.init(sessions, guard, reward, savedState, character)
             return
         end
         if event == "PLAYER_DEAD" then
-            if active then active.deaths = (active.deaths or 0) + 1 end
+            if active and not active.manualPause then active.deaths = (active.deaths or 0) + 1 end
             return
         end
         if not active then return end
@@ -481,6 +492,7 @@ function session.init(sessions, guard, reward, savedState, character)
                     profession = active.profession, elapsed = elapsed, pausedSeconds = paused,
                     coins = active.coins, items = active.items, skipped = active.skipped,
                     bestReward = active.bestReward, deaths = active.deaths, available = active.available,
+                    manualPause = active.manualPause,
                 }}
             else
                 archive(active.spotID, entry)
@@ -488,6 +500,7 @@ function session.init(sessions, guard, reward, savedState, character)
             active = nil
             return
         end
+        if active.manualPause then return end
         text = plain(text)
         local lineID = plain(select(10, ...))
         local validID = type(lineID) == "number" and lineID > 0 and lineID < math.huge
