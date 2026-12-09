@@ -6,7 +6,8 @@ local market, hover = addon.market, addon.hover
 local pageSize = 6
 
 local function finite(value)
-    return type(value) == "number" and value == value and math.abs(value) < math.huge
+    return (not issecretvalue or not issecretvalue(value))
+        and type(value) == "number" and value == value and math.abs(value) < math.huge
 end
 
 local function showWorldMap()
@@ -23,17 +24,24 @@ local function showWorldMap()
     end
 end
 
+local function safeMapCall(fn, ...)
+    if type(fn) ~= "function" then return end
+    local ok, a, b = pcall(fn,...)
+    if not ok or issecretvalue and (issecretvalue(a) or issecretvalue(b)) then return end
+    return a,b
+end
+
 local function focusOpenMap(spot, bounds)
     local api = _G.OpenMapAPI
-    if not (api and api.IsStitched and api.IsStitched()
-        and api.WorldFromMap and api.MapFromWorld and api.ShowWorld) then return end
+    if not (type(api) == "table" and (not issecretvalue or not issecretvalue(api))
+        and safeMapCall(api.IsStitched) == true and type(api.MapFromWorld) == "function") then return end
     local left, top, right, bottom = unpack(bounds)
-    local u1, v1 = api.WorldFromMap(spot.map, left, top)
-    local u2, v2 = api.WorldFromMap(spot.map, right, bottom)
+    local u1, v1 = safeMapCall(api.WorldFromMap, spot.map, left, top)
+    local u2, v2 = safeMapCall(api.WorldFromMap, spot.map, right, bottom)
     if not (finite(u1) and finite(v1) and finite(u2) and finite(v2)) then return end
     -- At zoom 1 the entire stitched world fits. Allow space around all sectors.
     local span = math.max(math.abs(u2 - u1), math.abs(v2 - v1))
-    return span > 0 and api.ShowWorld((u1 + u2) / 2, (v1 + v2) / 2, math.max(1, .8 / span))
+    return span > 0 and safeMapCall(api.ShowWorld,(u1 + u2) / 2, (v1 + v2) / 2, math.max(1, .8 / span)) == true
 end
 
 local function focusBaseMap(map, canvas, view, bounds)
@@ -84,7 +92,7 @@ function navigation.mapAction(prepare, report)
                     local setFocus = prepare()
                     if setFocus then
                         request.clearFocus = setFocus
-                        request.bounds = setFocus(spot, request.area) or {0, 0, 1, 1}
+                        request.bounds = setFocus(spot, request.area, request.point) or {0, 0, 1, 1}
                     end
                 end
                 if request.bounds then
@@ -108,12 +116,14 @@ function navigation.mapAction(prepare, report)
         if not ok then fail(err) end
     end)
 
-    return function(spot, area)
+    return function(spot, area, point)
         if not (finite(spot.map) and spot.map > 0) then
             report("Ir al mapa", "Este farmeo no tiene un mapa asociado.")
             return
         end
-        request = {spot = spot, area = area, remaining = 2}
+        if type(point) ~= "table" or not (finite(point[1]) and point[1] >= 0 and point[1] <= 1
+            and finite(point[2]) and point[2] >= 0 and point[2] <= 1) then point = nil end
+        request = {spot = spot, area = area, point = point, remaining = 2}
         local ok, err = pcall(showWorldMap)
         if not ok then return fail(err) end
         request.opened = WorldMapFrame
@@ -170,7 +180,7 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
         local requiresProfession = spot.profession or model and model.skinning
         local professionFit = not requiresProfession or not includeProfessions or not professionStatus
             or professionStatus(spot.profession or "desuello") ~= false
-        if minimum <= level and (includeProfessions or not requiresProfession)
+        if not spot.materialOnly and minimum <= level and (includeProfessions or not requiresProfession)
             and professionFit
             and not (spot.groupSuggested or spot.entranceNames or spot.elite)
             and not (enemies and enemies.elite)
@@ -591,13 +601,17 @@ function navigation.setup(spots, ui, actions)
         rim:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
         minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
 
-        menu = panel(UIParent, 184, 183)
+        menu = panel(UIParent, 184, 211)
         menu:SetFrameStrata("DIALOG")
         menu:EnableMouse(true)
         menu:SetClampedToScreen(true)
         menu:SetPoint("TOPRIGHT", minimapButton, "BOTTOMLEFT", 2, 2)
         menu:Hide()
         label(menu, "GameFontNormal", 13, -11, 158):SetText("Tu Farmeo Forever")
+        button(menu, "Materiales", 160, 12, 152, function()
+            menu:Hide(); if help then help:Hide() end; if top then top:Hide() end
+            actions.materials()
+        end)
         button(menu, "Top farmeos", 160, 12, 124, showTop)
         button(menu, "Buscar farmeos", 160, 12, 96, function()
             menu:Hide()

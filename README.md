@@ -4,12 +4,14 @@ Alfa de desarrollo para WoW Forever (interfaz 16001). Compatible con el mapa bas
 
 ## Instalar
 
-Copia la carpeta del addon a `World of Warcraft/_forever_/Interface/AddOns/TuFarmeoForever`. El archivo `TuFarmeoForever.toc` debe quedar directamente dentro de esa carpeta. Reinicia WoW si está abierto y activa el addon.
+Copia la carpeta del addon a `Interface/AddOns/TuFarmeoForever` dentro de la instalación de WoW Forever. El archivo `TuFarmeoForever.toc` debe quedar directamente dentro de esa carpeta. Reinicia WoW si está abierto y activa el addon. Para verificar el ZIP sin borrar tu historial, consulta [Instalar y probar en Forever](Data/Prueba-en-Forever.md).
 
 ## Usar
 
 - Abre el mapa con M. Pasa el cursor por un contorno para resaltarlo y consultar el farmeo. La moneda abre el HUD. En OpenMap, acércate para ver los contornos. El buscador también incluye farmeos que todavía carecen de contorno. La casilla **Farmeos** y `/tf mapa on` o `/tf mapa off` controlan la visibilidad.
 - `/tf` abre el HUD. Usa **Buscar farmeos** o `/tf buscar` para buscar por material o consultar opciones para conseguir oro. **Mi zona actual** filtra por la zona del personaje.
+- Abre **Materiales** en el minimapa o escribe `/tf materiales paño de seda`. Selecciona un icono para comparar hasta tres rutas según tu nivel, ver el precio unitario de Auctionator y distinguir el rendimiento estimado del observado. Las menas y hierbas muestran puntos documentados, no spawns activos. **A pie** y **Montura** comparan escenarios del mismo recorrido; **Solo nodos** vuelve a los datos sin proyección. Desde Buscar, usa ↑/↓ para elegir y Tab o Enter para pasar a Cantidad. Con **Cantidad** puedes comparar el tiempo activo para tu meta y cuánto costaría al precio del escaneo, sin garantizar stock. Si partes con material, activa **Contar bolsas** para calcular sólo lo que te falta. Usa **Medir** para abrir el HUD de la ruta y registrar tus vueltas.
+- Si no aparece una tasa o un precio, prueba `/tf materiales diagnóstico 4306`. Muestra el estado de datos, zona, profesión y Auctionator sin listar tu inventario ni tu identidad.
 - Pulsa la moneda del minimapa y elige **Top farmeos**, o escribe `/tf top`. La lista abre con el nivel del personaje, separa sectores con requisitos distintos y permite consultar rutas que necesitan profesión. Ordena por oro/h estimado y usa tus sesiones completas del mismo personaje y nivel cuando existen; las cotizaciones personales se recalculan con Auctionator actual. Los resultados identifican botín parcial, referencia Classic, combate exigente y sesiones pequeñas. Haz clic izquierdo para centrar el mapa en la zona o sector; clic derecho abre la ficha.
 - Elige **Cómo empezar** en el menú del minimapa o escribe `/tf ayuda` para volver a abrir una guía breve del flujo.
 - Los nombres de objetos en el mapa, la ficha de farmeo y las cotizaciones usan el español latino (esMX) de WoW Forever. El buscador acepta esos nombres y conserva las coincidencias con los nombres anteriores.

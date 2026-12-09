@@ -86,7 +86,7 @@ function catalog.search(spots, query, level, itemLevel, class, map, personalRate
     if normalized:match("^%s*oro%s*$") then normalized = "" end
     for word in normalized:gmatch("%S+") do words[#words + 1] = word end
     for index, spot in ipairs(spots) do
-        if not map or spot.map == map then
+        if not spot.materialOnly and (not map or spot.map == map) then
             local haystack = normalize(table.concat({spot.name, spot.zone, spot.loot, spot.keywords or ""}, " "))
             local matches = true
             for _, word in ipairs(words) do

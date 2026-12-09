@@ -1,37 +1,87 @@
 local _, addon = ...
 local spots
-local showTop, addMinimapButton, showHelp, showJournal, minimapReady
+local showTop, addMinimapButton, showHelp, showJournal, showMaterials, minimapReady
 local catalog, market, hover = addon.catalog, addon.market, addon.hover
 local lootNames = addon.lootNames
-local db, selected
+local db, selected, measurementRoute
 local session = addon.session
 
-local function playerCharacter()
-    local character = UnitGUID and UnitGUID("player")
-    if issecretvalue and issecretvalue(character) then return end
-    return character
+local function publicValue(value)
+    if issecretvalue and issecretvalue(value) then return end
+    return value
 end
-local function professionStatus(requirement)
-    if not (GetProfessions and GetProfessionInfo) then return end
-    local ok, first, second, third, fourth = pcall(GetProfessions)
-    if not ok then return end
-    local skills = {}
-    for _, index in pairs({first, second, third, fourth}) do
-        if index then
-            local ok, _, _, rank, _, _, _, skillLine = pcall(GetProfessionInfo, index)
-            if ok and type(skillLine) == "number" then skills[skillLine] = tonumber(rank) or 0 end
+
+local function publicCall(fn, ...)
+    if type(fn) ~= "function" then return end
+    local ok, a, b = pcall(fn,...)
+    if ok then return publicValue(a), publicValue(b) end
+end
+
+local function positiveNumber(x)
+    return type(x) == "number" and x > 0 and x < math.huge
+end
+
+local function playerCharacter()
+    local character = publicCall(UnitGUID, "player")
+    return type(character) == "string" and character or nil
+end
+local function professionRanks()
+    local skills, readable, complete = {}, false, false
+    local function safeNumber(value)
+        return not (issecretvalue and issecretvalue(value)) and type(value) == "number"
+            and value >= 0 and value < math.huge and value or nil
+    end
+    if C_SkillInfo and type(C_SkillInfo.GetSkillLineInfoByID) == "function" then
+        for _, id in ipairs({186, 182, 393, 356}) do
+            local ok, line = pcall(C_SkillInfo.GetSkillLineInfoByID, id)
+            if ok and not (issecretvalue and issecretvalue(line)) and type(line) == "table" then
+                local rank = safeNumber(line.rank)
+                if rank then skills[id], readable = rank, true end
+            end
         end
     end
-    local text = tostring(requirement or ""):lower()
-    if text:find("pesca", 1, true) and not skills[356] then return end
-    local minimum = tonumber(text:match("(%d+)%s+de%s+pesca")) or 0
-    if text:find("minería", 1, true) and text:find("herboristería", 1, true) then
-        return (skills[186] or 0) > 0 or (skills[182] or 0) > 0
-    elseif text:find("herboristería", 1, true) then return (skills[182] or 0) > 0
-    elseif text:find("minería", 1, true) then return (skills[186] or 0) > 0
-    elseif text:find("desuello", 1, true) then return (skills[393] or 0) > 0
-    elseif text:find("pesca", 1, true) then return (skills[356] or 0) >= minimum
+    if type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
+        local ok, first, second, third, fourth, fifth, sixth = pcall(GetProfessions)
+        if ok then
+            readable, complete = true, true
+            for _, index in pairs({first, second, third, fourth, fifth, sixth}) do
+                if safeNumber(index) and index > 0 then
+                    local infoOK, _, _, rank, _, _, _, skillLine = pcall(GetProfessionInfo, index)
+                    if infoOK and safeNumber(skillLine) and safeNumber(rank) then
+                        skills[skillLine] = skills[skillLine] or rank
+                    else complete = false end
+                end
+            end
+        end
     end
+    if readable then skills.complete = complete; return skills end
+end
+local gatheringSkillIDs = {["Minería"] = 186, ["Herboristería"] = 182, ["Desuello"] = 393}
+local function gatheringRank(skills, profession)
+    local id = gatheringSkillIDs[profession]
+    if not (skills and id) then return end
+    local rank = skills[id]
+    if rank ~= nil then return rank end
+    if skills.complete then return 0 end
+end
+local function professionStatus(requirement, available)
+    local skills = available or professionRanks()
+    if not skills then return end
+    local text = tostring(requirement or ""):lower()
+    local function known(id, minimum)
+        local rank = skills[id]
+        if rank == nil then if skills.complete then return false end; return nil end
+        return rank >= minimum
+    end
+    local minimum = tonumber(text:match("(%d+)%s+de%s+pesca")) or 1
+    if text:find("minería", 1, true) and text:find("herboristería", 1, true) then
+        local mine, herb = known(186, 1), known(182, 1)
+        if mine or herb then return true end
+        if mine == false and herb == false then return false end
+    elseif text:find("herboristería", 1, true) then return known(182, 1)
+    elseif text:find("minería", 1, true) then return known(186, 1)
+    elseif text:find("desuello", 1, true) then return known(393, 1)
+    elseif text:find("pesca", 1, true) then return known(356, minimum) end
     return nil
 end
 local gold = {1, .78, .42}
@@ -290,7 +340,15 @@ local function refreshTimer(force)
     local total, elapsed, paused, pauseReason = session.live()
     local saved = false
     local spot = spots[selected]
-    if not total then
+    local targetID, calibrationWarning = session.measurement()
+    local pending = not total and measurementRoute and measurementRoute.spotID == spot.id and measurementRoute
+    local targetName = addon.materials.name(targetID or pending and pending.itemID)
+    if targetName then
+        setTextIfChanged(zoneLabel, (calibrationWarning and "No calibra · " .. calibrationWarning .. " · " or "Medición · ") .. targetName)
+    else
+        setTextIfChanged(zoneLabel, ("%s · %s"):format(spot.zone, catalog.levelText(spot)))
+    end
+    if not total and not pending then
         local entries = db.sessions[spot.id]
         local entry = entries and entries[#entries]
         if entry and entry.capture == "loot" then
@@ -311,7 +369,8 @@ local function refreshTimer(force)
     local partial = total and (not total.available or total.skipped > 0 or total.missing > 0)
     local state = saved and "Última sesión guardada"
         or (paused and (pauseReason == "manual" and "Pausada · manual"
-            or pauseReason == "ausencia" and "Pausada · AFK" or "Pausada · gestión")
+            or pauseReason == "ausencia" and "Pausada · AFK" or pauseReason == "zona"
+            and "Pausada · espera estar en la zona" or "Pausada · gestión")
             or (total and "En curso" or "Lista para iniciar"))
     if partial then
         state = state .. " · Registro parcial"
@@ -396,6 +455,7 @@ end
 
 local function selectSpot(index)
     if not session.running() then
+        if measurementRoute and measurementRoute.spotID ~= spots[index].id then measurementRoute = nil end
         selected = index
         db.selected = spots[index].id
     elseif selected ~= index then
@@ -491,7 +551,26 @@ local function buildHUD()
         clearReward()
         if session.running() then session.stop() else
             local _, class = UnitClass("player")
-            session.start(spots[selected].id, {character = playerCharacter(), level = UnitLevel("player"), class = class})
+            local spot = spots[selected]
+            local target = measurementRoute and measurementRoute.spotID == spot.id and measurementRoute
+            local scoped = spot.materialOnly or target
+            local tier = target and target.gathering and addon.materials.accessibleTier(target.gathering,
+                gatheringRank(professionRanks(), target.gathering.profession))
+            local thresholds, gathering = nil, target and target.gathering
+            if gathering and not tier then
+                print("Tu Farmeo Forever: no se pudo validar la habilidad para medir este material.")
+                return
+            end
+            if gathering then
+                thresholds = {gathering.skillMin}
+                for _, row in ipairs(gathering.tiers or {}) do thresholds[#thresholds+1] = row[1] end
+                table.sort(thresholds)
+            end
+            session.start(spot.id, {character = playerCharacter(), level = UnitLevel("player"),
+                class = class, scopeMap = scoped and spot.map or nil,
+                materialID = target and target.itemID or nil, gatherTier = tier and tier[1] or nil,
+                gatherProfession = gathering and gathering.profession, gatherThresholds = thresholds})
+            measurementRoute = nil
         end
         detailsOpen = false
         refresh()
@@ -707,7 +786,30 @@ local function buildMap()
     overlay:SetAllPoints()
     overlay:EnableMouse(false)
     local watcher = CreateFrame("Frame", nil, map)
-    local hovered, markerHover, tooltipMarketRevision, focus, focusArea, focusBounds
+    local hovered, markerHover, tooltipMarketRevision, focus, focusArea, focusBounds, focusPoint
+    local materialMarker = overlay:CreateTexture(nil, "OVERLAY")
+    materialMarker:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+    materialMarker:Hide()
+    local traceDots, traceLinks = {}, {}
+    local traceCache
+    local function hideTrace()
+        traceCache = nil
+        for _, dot in ipairs(traceDots) do dot:Hide() end
+        for _, line in ipairs(traceLinks) do line:Hide() end
+    end
+    local function isMapCoordinate(x)
+        return (not issecretvalue or not issecretvalue(x)) and type(x) == "number" and x >= 0 and x <= 1
+    end
+    -- In OpenMap's stitched view, the host canvas may be one zone.
+    -- Its neighbouring zones are deliberately drawn past the 0..1 rectangle.
+    local function projectedCoordinate(x, api)
+        return api and type(x) == "number" and math.abs(x) < math.huge or isMapCoordinate(x)
+    end
+    local function tracePoint(raw)
+        if type(raw) == "table" and isMapCoordinate(raw[1]) and isMapCoordinate(raw[2]) then
+            return raw[1], raw[2]
+        end
+    end
     local banner = panel(map, 372, 32)
     banner:SetPoint("BOTTOMLEFT", map.ScrollContainer or map, "BOTTOMLEFT", 12, 32)
     banner:SetFrameStrata("DIALOG")
@@ -929,8 +1031,61 @@ local function buildMap()
     local function project(api, sourceMap, mapID, x, y)
         if sourceMap == mapID then return x, y end
         if not api or not api.WorldFromMap or not api.MapFromWorld then return end
-        local u, v = api.WorldFromMap(sourceMap, x, y)
-        if u and v then return api.MapFromWorld(mapID, u, v) end
+        local u, v = publicCall(api.WorldFromMap, sourceMap, x, y)
+        if type(u) == "number" and type(v) == "number" and math.abs(u) < math.huge and math.abs(v) < math.huge then
+            return publicCall(api.MapFromWorld, mapID, u, v)
+        end
+    end
+
+    local function drawTrace(api, mapID, width, height, scale)
+        local trace = focusPoint and focusPoint.trace
+        local cached = traceCache
+        if cached and cached.trace == trace and cached.api == api and cached.mapID == mapID
+            and cached.w == width and cached.h == height and cached.scale == scale
+            and cached.project == (api and api.WorldFromMap) and cached.unproject == (api and api.MapFromWorld) then return end
+        hideTrace()
+        if type(trace) ~= "table" then return end
+        local coords = {}
+        for i = 1, math.min(12, #trace) do
+            local ox, oy = tracePoint(trace[i])
+            if not ox then return end
+            local x, y = project(api, focus.map, mapID, ox, oy)
+            -- Don't draw a disconnected or partly projected line.
+            if not (projectedCoordinate(x,api) and projectedCoordinate(y,api)) then return end
+            coords[i] = {x * width, -y * height}
+        end
+        for i = 2, #coords do
+            local at, previous = coords[i], coords[i - 1]
+            local dot = traceDots[i - 1]
+            if not dot then
+                dot = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+                dot:SetColorTexture(.38, .93, .83, .94)
+                traceDots[i - 1] = dot
+            end
+            dot:ClearAllPoints()
+            dot:SetPoint("CENTER", overlay, "TOPLEFT", at[1], at[2])
+            local size = i == #coords and 9 or 6
+            dot:SetSize(size / scale, size / scale)
+            dot:Show()
+            if type(overlay.CreateLine) == "function" then
+                local link = traceLinks[i - 1]
+                if not link then
+                    link = overlay:CreateLine(nil, "OVERLAY", nil, 1)
+                    if link then
+                        link:SetColorTexture(.38, .93, .83, .68)
+                        traceLinks[i - 1] = link
+                    end
+                end
+                if link then
+                    link:SetThickness(2 / scale)
+                    link:SetStartPoint("TOPLEFT", overlay, previous[1], previous[2])
+                    link:SetEndPoint("TOPLEFT", overlay, at[1], at[2])
+                    link:Show()
+                end
+            end
+        end
+        traceCache = {trace = trace, api = api, mapID = mapID, w = width, h = height, scale = scale,
+            project = api and api.WorldFromMap, unproject = api and api.MapFromWorld}
     end
 
     local function projectRegion(region, api, mapID)
@@ -1077,14 +1232,14 @@ local function buildMap()
     end
 
     local active, detailed = {}, {}
-    local visibleMap, lastAPI, lastProject, lastWidth, lastHeight, lastViewWidth, lastLevel, lastScale
+    local visibleMap, lastAPI, lastProject, lastUnproject, lastWidth, lastHeight, lastViewWidth, lastLevel, lastScale
     local lastLeft, lastTop, lastRight, lastBottom, lastHidden
     local focusDirty
     local hoverGeometryRevision, lastHitRevision, lastCursorX, lastCursorY, lastHit = 0, -1, nil, nil, nil
     local revision = 0
     local function updateRegions(mapID, api, width, height, viewWidth, level, scale, left, top, right, bottom)
-        local projection = api and api.WorldFromMap
-        local changedMap = visibleMap ~= mapID or lastAPI ~= api or lastProject ~= projection
+        local projection, unprojection = api and api.WorldFromMap, api and api.MapFromWorld
+        local changedMap = visibleMap ~= mapID or lastAPI ~= api or lastProject ~= projection or lastUnproject ~= unprojection
         if changedMap then
             for _, region in ipairs(active) do
                 region.marker:Hide()
@@ -1104,6 +1259,19 @@ local function buildMap()
             hoverGeometryRevision = hoverGeometryRevision + 1
             for i = #detailed, 1, -1 do detailed[i] = nil end
             local focusVisible = focus and mapID == focus.map
+            if focusPoint and focus then
+                local x, y = project(api, focus.map, mapID, focusPoint[1], focusPoint[2])
+                if projectedCoordinate(x,api) and projectedCoordinate(y,api)
+                    and (not left or x >= left and x <= right and y >= top and y <= bottom) then
+                    materialMarker:ClearAllPoints()
+                    materialMarker:SetPoint("CENTER", overlay, "TOPLEFT", x * width, -y * height)
+                    materialMarker:SetSize(24 / scale, 24 / scale)
+                    materialMarker:Show()
+                    drawTrace(api, mapID, width, height, scale)
+                    focusVisible = true
+                else materialMarker:Hide(); hideTrace() end
+            else materialMarker:Hide(); hideTrace() end
+
             if focus and not focusBounds and api and not focusVisible and left then
                 local x, y = project(api, focus.map, mapID, .5, .5)
                 focusVisible = x and y and x >= left and x <= right and y >= top and y <= bottom
@@ -1157,7 +1325,7 @@ local function buildMap()
             banner:SetShown(not not focusVisible)
         end
         focusDirty, lastHidden = false, db.hideMapSpots
-        visibleMap, lastAPI, lastProject = mapID, api, projection
+        visibleMap, lastAPI, lastProject, lastUnproject = mapID, api, projection, unprojection
         lastWidth, lastHeight, lastViewWidth, lastLevel, lastScale = width, height, viewWidth, level, scale
         lastLeft, lastTop, lastRight, lastBottom = left, top, right, bottom
     end
@@ -1174,15 +1342,22 @@ local function buildMap()
         local viewWidth = view:GetWidth()
         local scale = view.GetCanvasScale and view:GetCanvasScale() or 1
         if not scale or scale <= 0 then scale = 1 end
-        if not mapID or width <= 0 or height <= 0 or viewWidth <= 0 then return end
-        local api = _G.OpenMapAPI
-        if not (api and api.IsStitched and api.IsStitched()) then
+        if not mapID or width <= 0 or height <= 0 or viewWidth <= 0 then
+            materialMarker:Hide()
+            hideTrace()
+            banner:Hide()
+            focusDirty = true
+            return
+        end
+        local api = publicValue(_G.OpenMapAPI)
+        if type(api) ~= "table" or publicCall(api.IsStitched) ~= true then
             api = nil
-        elseif not api.WorldFromMap or not api.MapFromWorld then
+        elseif type(api.WorldFromMap) ~= "function" or type(api.MapFromWorld) ~= "function" then
             report("OpenMap", "Faltan las funciones de proyección WorldFromMap o MapFromWorld.")
             api = nil
         end
-        local artLevel = api and api.ArtTopLevel and api.ArtTopLevel()
+        local artLevel = api and publicCall(api.ArtTopLevel)
+        artLevel = positiveNumber(artLevel) and artLevel or nil
         local level = math.max(canvas:GetFrameLevel() + 4, artLevel and artLevel + 1 or 0)
         updateRegions(mapID, api, width, height, viewWidth, level, scale, viewport(view, viewWidth, width, height, scale))
 
@@ -1201,8 +1376,8 @@ local function buildMap()
             if #detailed > 0 then
                 local x, y
                 if api and api.CursorPosition then
-                    local u, v = api.CursorPosition()
-                    if u and v then x, y = api.MapFromWorld(mapID, u, v) end
+                    local u, v = publicCall(api.CursorPosition)
+                    if type(u) == "number" and type(v) == "number" then x, y = publicCall(api.MapFromWorld, mapID, u, v) end
                 elseif map.GetNormalizedCursorPosition and (not map.IsCanvasMouseFocus or map:IsCanvasMouseFocus()) then
                     x, y = map:GetNormalizedCursorPosition()
                 end
@@ -1216,12 +1391,14 @@ local function buildMap()
         end
         showTooltip(hit)
     end))
-    local function setFocus(spot, areaIndex)
-        if spot ~= focus or areaIndex ~= focusArea then
+    local function setFocus(spot, areaIndex, point)
+        if spot ~= focus or areaIndex ~= focusArea or point ~= focusPoint then
             focusDirty = true
             banner:Hide()
         end
-        focus, focusArea, focusBounds, markerHover = spot, areaIndex, nil, nil
+        focus, focusArea, focusBounds, markerHover, focusPoint = spot, areaIndex, nil, nil, point
+        materialMarker:Hide()
+        hideTrace()
         if spot then
             local left, top, right, bottom = math.huge, math.huge, -math.huge, -math.huge
             for _, region in ipairs(regionsByMap[spot.map] or {}) do
@@ -1232,7 +1409,27 @@ local function buildMap()
             end
             if left < right and top < bottom then focusBounds = {left, top, right, bottom} end
             local suffix = areaIndex and (" · Sector " .. areaIndex) or ""
-            bannerText:SetText((focusBounds and "Farmeo en el mapa · " or "Farmeo sin marca · ") .. spot.name .. suffix)
+            if focusPoint then
+                local x, y = focusPoint[1], focusPoint[2]
+                local minX, minY, maxX, maxY = x, y, x, y
+                local trace = focusPoint.trace
+                local pathShown = type(trace) == "table" and #trace > 1
+                if pathShown then
+                    for i = 1, math.min(12, #trace) do
+                        local px, py = tracePoint(trace[i])
+                        if px then
+                            minX, minY = math.min(minX,px), math.min(minY,py)
+                            maxX, maxY = math.max(maxX,px), math.max(maxY,py)
+                        end
+                    end
+                end
+                local margin = pathShown and .045 or .09
+                focusBounds = {math.max(0, minX-margin), math.max(0, minY-margin),
+                    math.min(1, maxX+margin), math.min(1, maxY+margin)}
+                bannerText:SetText(pathShown and "Inicio orientativo · nodos documentados" or "Referencia de material · " .. spot.name)
+            else
+                bannerText:SetText((focusBounds and "Farmeo en el mapa · " or "Farmeo sin marca · ") .. spot.name .. suffix)
+            end
         end
         syncVisibility()
         return focusBounds
@@ -1241,6 +1438,71 @@ local function buildMap()
     mapOutlineCount = #regions
     syncMapVisibility = syncVisibility
     return setFocus
+end
+
+local function materialContext()
+    local _, class = publicCall(UnitClass, "player")
+    local overall, equipped = publicCall(GetAverageItemLevel)
+    local level, skills = publicCall(UnitLevel, "player"), professionRanks()
+    level = positiveNumber(level) and math.floor(level) or 0
+    return {level = level, class = type(class) == "string" and class or nil,
+        itemLevel = positiveNumber(equipped) and equipped or positiveNumber(overall) and overall or nil,
+        now = publicCall(GetServerTime), character = playerCharacter(), sessions = db.sessions,
+        skill = function(req) if skills then return professionStatus(req, skills) end end,
+        skillRank = function(prof) return gatheringRank(skills, prof) end,
+        observed = _G.TuFarmeoForeverMaterialDrops, mobs = _G.TuFarmeoForeverOnlineDrops,
+        classic = _G.TuFarmeoForeverClassicDrops, levels = _G.TuFarmeoForeverCombatLevels,
+        nodeRows = _G.TuFarmeoForeverMaterialNodeRows, gatherEvidence = _G.TuFarmeoForeverGatherEvidence,
+        measuredStacks = _G.TuFarmeoForeverGatherStacks,
+        mapMin = function(id)
+            local lower = publicCall(C_Map and C_Map.GetMapLevels,id)
+            if positiveNumber(lower) then return lower end
+        end,
+        dimensions = function(id)
+            local w, h = publicCall(C_Map and C_Map.GetMapWorldSize,id)
+            if positiveNumber(w) and positiveNumber(h) then return w,h end
+        end,
+    }
+end
+
+local function materialDiagnostic(query)
+    local material = addon.materials
+    local context = materialContext()
+    local observed, skinCount = 0, 0
+    for _ in pairs(context.observed or {}) do observed = observed + 1 end
+    for _ in pairs(_G.TuFarmeoForeverMaterialSkin or {}) do skinCount = skinCount + 1 end
+    local date = _G.TuFarmeoForeverMaterialDataStamp or "sin verificar"
+    local prefix = "Tu Farmeo Forever · Materiales: "
+    print(prefix .. ("datos %s · %d materiales · %d rutas de combate · %d perfiles de desuello · %d grupos de nodos"):format(
+        date, #material.catalog, observed, skinCount, #(context.nodeRows or {})))
+    local here = publicCall(C_Map and C_Map.GetBestMapForUnit,"player")
+    local worldSized = positiveNumber(here) and context.dimensions(here)
+    print(prefix .. ("Auctionator %s · nivel %s · mapa %s"):format(
+        market.auctionatorAvailable() and "conectado" or "no disponible",
+        context.level > 0 and "confirmado" or "sin confirmar",
+        not positiveNumber(here) and "sin zona confirmada" or worldSized and "confirmado con dimensiones" or "sin dimensiones"))
+    if query == "" then return end
+
+    local item = addon.materialsUI.resolveMaterial(query)
+    if not item then
+        print(prefix .. "usa el nombre exacto en español o inglés, o el ID del objeto.")
+        return
+    end
+    local profession = item[4]
+    local gathering = profession=="Minería" or profession=="Herboristería" or profession=="Desuello"
+    local qualification = gathering and context.skillRank(profession)
+    context.nodeMode = "foot" -- diagnostic only; does not change player preference
+    local ranked, leads = material.rank(spots,item[1],context)
+    local readable = { current="vigente", stale="antigua", unknownAge="sin fecha", unavailable="API no disponible",
+        missing="sin precio del escaneo" }
+    local quote = market.materialQuote(item[1])
+    local skillSummary = ""
+    if gathering then
+        skillSummary = " · " .. profession .. " " .. (qualification == nil and "sin confirmar"
+            or qualification == 0 and "no aprendida" or "confirmada")
+    end
+    print(prefix .. ("%s · AH %s%s · %d estimables, %d referencias sin tasa (prueba a pie)"):format(
+        item[2], readable[quote.status] or "sin verificar", skillSummary, #ranked, #leads))
 end
 
 local init = CreateFrame("Frame")
@@ -1260,18 +1522,45 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
         if db.rewardSound == nil then db.rewardSound = true end
         if db.rewardVolume == nil then db.rewardVolume = 80 end
         spots = catalog.load(addon.spots, _G.TuFarmeoForeverLocalCatalog, report)
+        addon.materials.addGatheringZones(spots, _G.TuFarmeoForeverMaterialNodeRows)
         local previous = ({ "condores", "perlas", "pieles" })[db.selected] or db.selected
         selected = 1
         for index, spot in ipairs(spots) do
             if spot.id == previous then selected = index; break end
         end
         market.init(report)
-        session.init(db.sessions, guard, showReward, db, playerCharacter())
+        session.init(db.sessions, guard, showReward, db, playerCharacter(), function(profession)
+            return gatheringRank(professionRanks(), profession)
+        end)
         buildHUD()
         openSpotMap = addon.navigation.mapAction(prepareMap, report)
+        showMaterials = addon.materialsUI.setup(spots, {panel = panel, label = makeLabel, button = button, guard = guard}, {
+            map = openSpotMap,
+            measure = function(row)
+                local spot = row.spot
+                if session.running() then
+                    if spots[selected].id == spot.id and session.measurement() == row.itemID then
+                        selectSpot(selected)
+                        return true
+                    end
+                    print("Tu Farmeo Forever: termina el farmeo actual antes de iniciar una medición.")
+                    return false
+                end
+                for i, candidate in ipairs(spots) do
+                    if candidate.id == spot.id then
+                        if not session.running() then
+                            measurementRoute = {spotID = spot.id, itemID = row.itemID, gathering = row.gathering}
+                        end
+                        selectSpot(i)
+                        return true
+                    end
+                end
+            end,
+            context = materialContext,
+        })
         showTop, addMinimapButton, showHelp, showJournal = addon.navigation.setup(spots,
             {panel = panel, label = makeLabel, button = button, guard = guard},
-            {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch,
+            {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch, materials = showMaterials,
                 session = function() selectSpot(selected) end,
                 closeSearch = function() if search then search:Hide() end end,
                 combatHistory = function() return db.sessions, playerCharacter(), session.revision end,
@@ -1317,6 +1606,14 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 end
                 return
             end
+            local materialDiag = message:match("^%s*materiales%s+diagnostico%s+(.+)$")
+            -- Explicit byte-safe spellings (accented Latin UTF-8 characters
+            -- cannot be matched with a one-byte bracket class in Lua).
+            materialDiag = materialDiag or message:match("^%s*materiales%s+diagnóstico%s+(.+)$")
+            if materialDiag or message:match("^%s*materiales%s+diagnostico%s*$") or
+                message:match("^%s*materiales%s+diagnóstico%s*$") then materialDiagnostic(materialDiag or ""); return end
+            local materialQuery = message:match("^%s*materiales%s+(.+)$")
+            if materialQuery or message:match("^%s*materiales%s*$") then showMaterials(materialQuery); return end
             if message:match("^%s*top%s*$") then showTop(); return end
             if message:match("^%s*historial%s*$") then if showJournal then showJournal() end; return end
             local crowded = message:match("^%s*competido%s+(%a+)%s*$")
@@ -1355,7 +1652,7 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
             if message:match("^%s*diagnostico%s*$") then
                 local api = _G.OpenMapAPI
                 local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
-                local stitched = api and api.IsStitched and api.IsStitched()
+                local stitched = type(api) == "table" and publicCall(api.IsStitched) == true
                 local metadata = _G.TuFarmeoForeverDataMeta or {}
                 print(("Tu Farmeo Forever · mapa: %s (%s) · modo: %s · marcas: %s · farmeos: %d · marcas calibradas: %d"):format(
                     mapReady and "listo" or "pendiente", tostring(mapID or "?"),

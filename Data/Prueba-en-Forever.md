@@ -1,0 +1,18 @@
+# Materiales: instalar y probar en WoW Forever
+
+Este ZIP contiene solamente **Tu Farmeo Forever**. Auctionator y OpenMap son independientes: el addon abre sin ellos; para ver precios necesitas Auctionator y haber escaneado la casa de subastas correspondiente. Para abrir el mapa funciona el cliente base.
+
+1. Cierra WoW. En Battle.net, selecciona **WoW Forever** y abre la ubicación de esa instalación. En la carpeta de esa versión, busca `Interface/AddOns`.
+2. Si ya tienes el addon, guarda una copia de la carpeta antigua fuera de `AddOns`. Descomprime el ZIP dentro de `AddOns`: `TuFarmeoForever.toc` debe quedar directamente en `AddOns/TuFarmeoForever`, sin una segunda carpeta con el mismo nombre. No reemplaces `WTF`, donde vive tu historial.
+3. Abre el juego y activa **Tu Farmeo Forever**. No hace falta activar **Cargar accesorios antiguos** para un cliente con interfaz 16001.
+
+## Prueba rápida (sin obligación de farmear)
+
+- **Seda:** escribe `/tf materiales paño de seda`. Prueba seleccionarla con flechas y escribe `40` en **Cantidad**. Según tu nivel, aparecen hasta tres rutas. Si bien el rendimiento es orientativo, puedes comparar minutos o abrir el mapa para ver el inicio de una ruta.
+- **Precios:** si falta la cotización, abre la subasta y haz el escaneo en Auctionator. Vuelve a Materiales: una cotización vigente permite calcular oro/h; un precio antiguo o sin fecha no. No necesitas comprar ni vender para probarlo.
+- **Hierro:** escribe `/tf materiales 2772`. Si tu personaje puede extraerlo, prueba **A pie** y abre una ruta para ver la marca inicial y, cuando exista, un tramo turquesa. Cierra el mapa y vuélvelo a abrir: el tramo anterior no debería quedar ahí. Son referencias, no waypoints ni un mapa de nodos activos.
+- **Prueba opcional de calibración:** pulsa **Medir**, luego **Iniciar**, y confirma que el HUD indica el material. Sal de la zona y comprueba que el reloj se pausa; vuelve al recorrido y detén la sesión al terminar. Dos sesiones aptas, de al menos 5 min cada una y 15 min activos en total, permiten mostrar tu ritmo. El botón no inicia una sesión por ti.
+
+Si algo no coincide, ejecuta `/tf materiales diagnóstico 4306` (o `2772` para hierro). Copia solo las líneas con **Tu Farmeo Forever · Materiales** y cuenta qué esperabas ver. No compartas tu carpeta `WTF`, nombre de cuenta ni capturas con chat privado.
+
+Las pruebas automatizadas cargan el addon desde el ZIP en un simulador mínimo de la interfaz. No sustituyen esta prueba en el cliente de WoW. Véase [cómo se calculan las tasas](Fuentes-materiales.md).

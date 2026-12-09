@@ -1,65 +1,6 @@
-local addon, frames, messages = {}, {}, {}
-local methods = {}
-local function widget(kind, name, parent)
-    local object = setmetatable({kind = kind, name = name, parent = parent, shown = true, width = 800,
-        height = 600, scripts = {}, children = {}}, {__index = function(_, key)
-        if methods[key] then return methods[key] end
-        if key:match("^[A-Z]") then return function() end end
-    end})
-    frames[#frames + 1] = object
-    if name then _G[name] = object end
-    if parent then table.insert(parent.children, object) end
-    return object
-end
-
-function methods:SetScript(event, callback) self.scripts[event] = callback end
-function methods:SetText(text) self.text = text end
-function methods:GetText() return self.text end
-function methods:GetName() return self.name end
-function methods:GetStringHeight() return 12 end
-function methods:SetSize(width, height) self.width, self.height = width, height end
-function methods:GetSize() return self.width, self.height end
-function methods:GetWidth() return self.width end
-function methods:GetHeight() return self.height end
-function methods:SetPoint(...) self.point = {...} end
-function methods:SetColorTexture(...) self.color = {...} end
-function methods:GetFrameLevel() return 4 end
-function methods:GetCanvasScale() return self.scale or 1 end
-function methods:GetCurrentScrollX() return self.scrollX or .5 end
-function methods:GetCurrentScrollY() return self.scrollY or .5 end
-function methods:IsShown() return self.shown end
-function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
-function methods:SetShown(shown)
-    if self.shown == shown then return end
-    local previous = {}
-    for _, frame in ipairs(frames) do previous[frame] = frame:IsVisible() end
-    self.shown = shown
-    for _, frame in ipairs(frames) do
-        local visible = frame:IsVisible()
-        if visible ~= previous[frame] then
-            local callback = frame.scripts[visible and "OnShow" or "OnHide"]
-            if callback then callback(frame) end
-        end
-    end
-end
-function methods:Hide() self:SetShown(false) end
-function methods:Show() self:SetShown(true) end
-function methods:CreateFontString() return widget("FontString", nil, self) end
-function methods:CreateTexture() return widget("Texture", nil, self) end
-function methods:CreateLine() return widget("Line", nil, self) end
-function methods:RegisterForClicks(...) self.clicks = {...} end
-
-CreateFrame = widget
-UIParent, SlashCmdList = widget("Frame"), {}
-local now = 0
-C_Timer = { NewTicker = function() return {Cancel = function() end} end }
-function GetTime() return now end
-function UnitLevel() return 40 end
-function UnitClass() return "Cazador", "HUNTER" end
-function UnitGUID() return "test-character" end
-function GetCursorPosition() return 0, 0 end
-function print(message) messages[#messages + 1] = message end
-
+local addon = {}
+local frames, messages, advanceClock = dofile("tests/support/fake-ui.lua")
+local widget = CreateFrame
 local function rect(l, t, r, b) return {{l, t}, {r, t}, {r, b}, {l, b}} end
 local function spot(id, map, outlines)
     return {id = id, name = id, map = map, zone = "Zona " .. map, target = "Prueba", loot = "", outlines = outlines}
@@ -88,7 +29,7 @@ init.scripts.OnEvent(init, "ADDON_LOADED", "TuFarmeoForever")
 
 local function tick(elapsed)
     elapsed = elapsed or .06
-    now = now + elapsed
+    advanceClock(elapsed)
     local count = #frames
     for i = 1, count do
         local frame = frames[i]
@@ -362,3 +303,171 @@ for _, message in ipairs(messages) do
         or message:find("No se pudo abrir el mapa", 1, true), message)
 end
 io.write("OK: Top, ficha, sesión, carga tardía, mapa base, OpenMap, sectores, entradas y rutas sin contorno\n")
+
+-- The new player's entry point: use the Spanish (accent-insensitive) slash query.
+local unitPrice = 1234
+Auctionator = {API = {v1 = {
+    GetAuctionPriceByItemID = function(_, id) if id==4306 then return unitPrice end end,
+    GetAuctionAgeByItemID = function() return 0 end,
+}}}
+TuFarmeoForeverMaterialDrops = {
+    ["Sin contorno"] = {source="Forever Drop Tables", materialStats=true, pace=100, sample=120, drops={{4306,.5,.4}}},
+}
+TuFarmeoForeverCombatLevels = {["Sin contorno"] = {min=20,max=30}}
+local function findLabel(parent, fragment)
+    for _, e in ipairs(parent.children) do
+        if e.kind == "FontString" and type(e:GetText()) == "string" and e:GetText():find(fragment,1,true) then return e end
+        local hit = findLabel(e,fragment)
+        if hit then return hit end
+    end
+end
+SlashCmdList.TUFARMEOFOREVER("materiales pano de seda")
+local materialsPanel = assert(TuFarmeoForeverMaterials)
+assert(materialsPanel:IsShown() and findLabel(materialsPanel, "escaneo de hoy"))
+assert(findLabel(materialsPanel, "0 o 12 p 34 c"))
+assert(findLabel(materialsPanel, "~49.0 u/h") and findLabel(materialsPanel, "40 % obs."))
+unitPrice = 3000
+addon.market.invalidate()
+materialsPanel.scripts.OnUpdate(materialsPanel,.6)
+assert(findLabel(materialsPanel, "0 o 30 p 00 c") and findLabel(materialsPanel, "~13.96 oro/h"))
+local matCard
+for _, row in ipairs(materialsPanel.children) do
+    if type(row.route)=="table" and row.route.spot.id=="Sin contorno" then matCard=row end
+end
+hasCanvas=true
+click(assert(matCard))
+tick()
+assert(not materialsPanel:IsShown() and targetMap==30)
+assert(TuFarmeoForeverDB.selected=="Sectores")
+io.write("OK: consulta de material, recotización y mapa sin cambiar farmeo\n")
+
+-- No matching queries clear the detail, and an outdated scan never yields AH gold/h.
+SlashCmdList.TUFARMEOFOREVER("materiales sin_coincidencia")
+assert(findLabel(materialsPanel, "Sin coincidencias."))
+SlashCmdList.TUFARMEOFOREVER("materiales 4306")
+Auctionator.API.v1.GetAuctionAgeByItemID=function() return 4 end
+addon.market.invalidate()
+materialsPanel.scripts.OnUpdate(materialsPanel,.55)
+assert(findLabel(materialsPanel,"(antiguo)") and findLabel(materialsPanel,"sin oro/h de AH"))
+assert(not findLabel(materialsPanel,"oro/h neto"))
+io.write("OK: búsqueda vacía, ID numérico y precio antiguo sin valoración de AH\n")
+
+-- A documented material hotspot previews a point, not an automatic player waypoint.
+local hotspot = TuFarmeoForeverMaterialDrops["Sin contorno"]
+hotspot.focus = {.64, .35, 20, 40}
+SlashCmdList.TUFARMEOFOREVER("materiales 4306")
+local pointCard
+for _, row in ipairs(materialsPanel.children) do
+    if type(row.route)=="table" and row.route.spot.id=="Sin contorno" then pointCard=row end
+end
+assert(pointCard and pointCard.route.pointKind=="hotspot")
+map.mapID = 30
+click(pointCard)
+tick()
+assert(map:IsShown() and TuFarmeoForeverDB.selected=="Sectores")
+closeTo(map.pan[2], .64)
+closeTo(map.pan[3], .35)
+local backdrop = assert(banner("Referencia de material · Sin contorno"))
+assert(backdrop:IsVisible())
+map:Hide()
+assert(not backdrop:IsVisible())
+io.write("OK: el punto documentado centra el mapa sin cambiar la sesión ni fijar un waypoint\n")
+
+-- Recollection overlay uses the chosen path, which is carried through the
+-- deferred zone/viewport navigation; color identifies only these decorations.
+local oldRank = addon.materials.rank
+local route = pointCard.route
+local points = {{.64,.35},{.66,.36},{.68,.38},{.71,.41},{.73,.43}}
+route.point.trace = points
+addon.materials.rank = function() return {route}, {} end
+local pathCaption = "Inicio orientativo · nodos documentados"
+local function openTrace()
+    SlashCmdList.TUFARMEOFOREVER("materiales 4306")
+    for _, card in ipairs(materialsPanel.children) do
+        if card.route==route then click(card); return end
+    end
+    error("Could not open route for trace test")
+end
+local function decorations()
+    local dots, lines, pool = {}, {}, 0
+    for _, node in ipairs(canvas.children[1].children) do
+        if node.color and node.color[1] == .38 then
+            pool = pool + 1
+            if node:IsVisible() then
+                if node.kind=="Line" then lines[#lines+1] = node else dots[#dots+1] = node end
+            end
+        end
+    end
+    return dots, lines, pool
+end
+map.mapID=30
+openTrace(); tick()
+local dots, links, pool = decorations()
+assert(#dots==4 and #links==4 and pool==8)
+closeTo(links[1].startPoint[3], .64 * canvas.width)
+closeTo(links[1].endPoint[3], .66 * canvas.width)
+closeTo(dots[4].point[5], -.43 * canvas.height)
+closeTo(map.pan[2], (.64+.73)/2)
+closeTo(map.pan[3], (.35+.43)/2)
+assert(banner(pathCaption):IsVisible() and TuFarmeoForeverDB.selected=="Sectores")
+map.mapID=nil; tick()
+dots, links, pool = decorations()
+assert(#dots==0 and #links==0 and not banner(pathCaption):IsVisible())
+map.mapID=30; tick()
+assert(#decorations()==4 and banner(pathCaption):IsVisible())
+map.mapID=40; tick()
+dots, links, pool = decorations()
+assert(#dots==0 and #links==0 and pool==8 and not banner(pathCaption):IsVisible())
+map.mapID=30; tick()
+dots, links, pool = decorations()
+assert(#dots==4 and #links==4 and pool==8)
+map:Hide()
+assert(#decorations()==0)
+map:Show(); tick()
+assert(#decorations()==0 and not banner(pathCaption):IsVisible())
+
+-- Stitched projection uses the same geometry and does not grow the pool.
+OpenMapAPI = {
+    IsStitched = function() return true end,
+    WorldFromMap = function(_,x,y) return .6+.15*x,.6+.15*y end,
+    MapFromWorld = function(_,x,y) return x,y end,
+    ShowWorld=function(x,y) map.mapID=10;view.scrollX,view.scrollY=x,y;return true end,
+}
+openTrace(); tick()
+dots, links, pool = decorations()
+assert(#dots==4 and #links==4 and pool==8)
+closeTo(links[1].endPoint[3], (.6+.15*.66)*canvas.width)
+local before = #messages
+OpenMapAPI.MapFromWorld=function(_,u,v)
+    if u>.6+.15*.645 then return nil,nil end
+    return u,v
+end
+tick()
+dots, links, pool = decorations()
+assert(#dots==0 and #links==0 and pool==8 and #messages==before)
+
+-- If the provider is unloaded mid-pan or throws, fall back and clear any
+-- drawn trace instead of leaving the last good geometry on screen.
+OpenMapAPI.MapFromWorld=function() error("projection unavailable") end
+tick()
+assert(#decorations()==0 and #messages==before)
+OpenMapAPI.ShowWorld=function() error("pan unavailable") end
+openTrace(); tick()
+assert(targetMap==30 and #messages==before)
+map.mapID=30; tick()
+assert(#decorations()==4 and banner(pathCaption):IsVisible())
+-- OpenMap can host the whole stitched view on the current zone's
+-- canvas. Neighbouring zones can legitimately project beyond 0..1.
+OpenMapAPI.MapFromWorld=function(_,u,v) return u+1.2,v-1.3 end
+OpenMapAPI.ShowWorld=function(u,v)
+    map.mapID=10
+    view.scrollX,view.scrollY=u+1.2,v-1.3
+    return true
+end
+openTrace(); tick()
+dots, links, pool=decorations()
+assert(#dots==4 and #links==4 and pool==8)
+assert(links[1].endPoint[3]>canvas.width and links[1].endPoint[4]>0)
+assert(TuFarmeoForeverDB.selected=="Sectores")
+addon.materials.rank=oldRank
+io.write("OK: tramo de nodos en mapa base/OpenMap, ocultamiento, proyección incompleta y reutilización\n")

@@ -17,8 +17,14 @@ Data/ClassicReference.lua
 Data/CombatLevels.lua
 Data/LocalizedEnemies.lua
 Data/Metadata.lua
+Data/MaterialDrops.lua
+Data/MaterialNodes.lua
+Data/MaterialGatherEvidence.lua
+Data/MaterialGatherStacks.lua
 Catalog.lua
 Market.lua
+Materials.lua
+MaterialsUI.lua
 Session.lua
 Hover.lua
 Navigation.lua

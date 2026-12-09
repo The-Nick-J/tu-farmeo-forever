@@ -279,11 +279,11 @@ print("OK: captura esMX, variantes, duplicados, transacciones, carga de ítems, 
 
 -- Exercise full logout/login cycles with persisted variables and a reset session module.
 local savedState = {}
-local function boot(character)
+local function boot(character, professionRank)
     frames = {}
     assert(loadfile("Session.lua"))("TuFarmeoForever", addon)
     session = addon.session
-    session.init(history, function(_, fn) return fn end, nil, savedState, character)
+    session.init(history, function(_, fn) return fn end, nil, savedState, character, professionRank)
 end
 
 boot("fixture")
@@ -379,3 +379,94 @@ local stopped = session.stop()
 assert(stopped.seconds == 33 and stopped.pausedSeconds == 30)
 assert(stopped.coinsCopper == 20000 and stopped.deaths == 1 and stopped.lootQuantity == 0)
 print("OK: pausa manual, botín omitido, recarga y coexistencia con AFK y correo")
+
+-- Calibration scopes the clock and loot to a zone, including its submaps.
+boot("fixture")
+local playerMap=7
+C_Map = {
+    GetBestMapForUnit=function() return playerMap end,
+    GetMapInfo=function(map)
+        return {parentMapID=map==71 and 7 or 1}
+    end,
+}
+session.start("zona", {character="fixture",level=38,scopeMap=7,materialID=2771,gatherTier=65})
+chat(money, 411, "Obtienes 1 oro")
+now=now+60
+playerMap=71
+event("ZONE_CHANGED_INDOORS")
+chat(money, 412, "Obtienes 1 oro")
+now=now+60
+playerMap=12
+event("ZONE_CHANGED_NEW_AREA")
+now=now+30
+chat(money, 413, "Obtienes 50 oro")
+local _, e, p, why = session.live()
+assert(e==120 and p and why=="zona")
+event("PLAYER_LOGOUT")
+now=now+90
+boot("fixture")
+local total, e, p, why = session.live()
+assert(total.coins==20000 and e==120 and p and why=="zona")
+playerMap=7
+event("PLAYER_ENTERING_WORLD")
+now=now+42
+chat(money, 414, "Obtienes 1 oro")
+local result=session.stop()
+assert(result.scopeMap==7 and result.materialID==2771 and result.gatherTier==65 and result.coinsCopper==30000 and result.seconds==162 and result.pausedSeconds==30)
+print("OK: calibración por zona, submapas, botín ajeno ignorado y persistencia de alcance")
+
+-- A loading transition must stay paused even when the client keeps returning the old map.
+session.start("zona", {character="fixture",scopeMap=7})
+now=now+30
+event("PLAYER_LEAVING_WORLD")
+now=now+10
+local _, timeWhileLoading, loadingPaused = session.live()
+assert(timeWhileLoading==30 and loadingPaused)
+event("ZONE_CHANGED")
+now=now+5
+event("PLAYER_ENTERING_WORLD")
+now=now+12
+assert(session.stop().seconds==42)
+
+-- Group capture still appears in the journal, but is not a solo material calibration.
+local groupSize=0
+GetNumGroupMembers=function() return groupSize end
+session.start("zona", {character="fixture",scopeMap=7,materialID=4306})
+now=now+60
+groupSize=3; event("GROUP_ROSTER_UPDATE")
+now=now+60
+groupSize=0; event("GROUP_ROSTER_UPDATE")
+assert(session.stop().nonSolo)
+
+-- A material run preserves its identity and actual skill band across /reload.
+local mining=74
+local function readRank(name) assert(name=="Minería"); return mining end
+boot("fixture", readRank)
+session.start("mina", {character="fixture",level=38,scopeMap=7,materialID=2771,
+    gatherTier=65,gatherProfession="Minería",gatherThresholds={65,75}})
+now=now+320
+event("PLAYER_LOGOUT")
+local checkpoint=assert(savedState.activeSession)
+local identity=assert(checkpoint.entry.measurementID)
+now=now+60
+boot("fixture", readRank)
+assert(session.measurement()==2771)
+mining=75
+now=now+200
+local entry=session.stop()
+assert(entry.measurementID==identity and entry.seconds==520 and entry.inconsistentTier)
+assert(#history.mina==1)
+-- An unreadable group roster never upgrades to a trusted solo measurement.
+GetNumGroupMembers=function() return secret end
+IsInGroup=nil
+session.start("mina", {character="fixture",level=38,scopeMap=7,materialID=2771})
+now=now+320
+local id, reason=session.measurement()
+assert(id==2771 and reason=="grupo sin confirmar")
+assert(session.stop().unverifiedGroup)
+IsInGroup=function() return false end
+session.start("mina", {character="fixture",level=38,scopeMap=7,materialID=2771})
+now=now+320
+local fallback=session.stop()
+assert(fallback.measurementID~=identity and not fallback.unverifiedGroup)
+print("OK: identidad tras recarga, cambio de habilidad y grupo sin confirmar")

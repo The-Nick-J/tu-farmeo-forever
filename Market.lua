@@ -7,6 +7,11 @@ local name = "TuFarmeoForever"
 local copperPerGold = 10000
 local auctionCommissionDivisor = 20
 local maxAuctionAge = 3
+local maxIntExact = 9007199254740991
+local auctionRegistered
+local function validCopper(value)
+    return type(value) == "number" and value > 0 and value <= maxIntExact and value % 1 == 0
+end
 local requestedItems, cache, itemRevisions = {}, {}, {}
 market.auctionRevision = 0
 local diagnostic
@@ -17,13 +22,15 @@ local function plain(value)
 end
 
 local function auctionAPI()
-    local addon = _G.Auctionator
-    return addon and addon.API and addon.API.v1
+    local addon = plain(_G.Auctionator)
+    local api = type(addon) == "table" and plain(addon.API)
+    local v1 = type(api) == "table" and plain(api.v1)
+    if type(v1) == "table" then return v1 end
 end
 
 local function auctionCall(method, argument)
     local api = auctionAPI()
-    if not (api and api[method]) then return end
+    if not (api and type(api[method]) == "function") then return end
     local ok, result = pcall(api[method], name, argument)
     if ok then return plain(result) end
     if diagnostic then diagnostic("Auctionator", result) end
@@ -42,6 +49,19 @@ local function freshPrice(suffix, item)
         if type(age) ~= "number" or age < 0 or age > maxAuctionAge or age ~= age then return end
     end
     return market.netAuctionCopper(price)
+end
+
+-- Commodity price per unit, separate from the vendor fallback used in loot valuation.
+function market.materialQuote(itemID)
+    local api = auctionAPI()
+    if not (api and type(api.GetAuctionPriceByItemID) == "function") then return {status = "unavailable"} end
+    local price = auctionCall("GetAuctionPriceByItemID", itemID)
+    if not validCopper(price) then return {status = "missing"} end
+    local age = auctionCall("GetAuctionAgeByItemID", itemID)
+    if type(age) ~= "number" or age < 0 or age >= math.huge or age ~= age then
+        return {status = "unknownAge", unit = price}
+    end
+    return {status = age <= maxAuctionAge and "current" or "stale", unit = price, age = age}
 end
 
 local function itemInfo(item)
@@ -136,15 +156,34 @@ local function profile(spot)
     return localProfiles and localProfiles[spot.id] or spot.market
 end
 
+-- A fork may load on demand, change its API table or lack the scan callback.
+-- Register only once per implementation and leave the material panel's lightweight
+-- refresh available for versions that don't support this notification.
+local function attachAuctionator()
+    local api = auctionAPI()
+    local register = api and api.RegisterForDBUpdate
+    if type(register) ~= "function" or register == auctionRegistered then return end
+    local ok, result = pcall(register, name, market.invalidate)
+    if ok and result ~= false then
+        auctionRegistered = register
+    elseif diagnostic and not ok then
+        diagnostic("Auctionator", result)
+    end
+end
+
 function market.init(report)
     diagnostic = report
     local events = CreateFrame("Frame")
     events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
     events:RegisterEvent("ITEM_DATA_LOAD_RESULT")
     events:RegisterEvent("AUCTION_HOUSE_SHOW")
+    events:RegisterEvent("ADDON_LOADED")
     events:SetScript("OnEvent", function(_, event, id, success)
         if event == "AUCTION_HOUSE_SHOW" then
+            attachAuctionator()
             scanShortcut()
+        elseif event == "ADDON_LOADED" then
+            if id == "Auctionator" then attachAuctionator(); market.invalidate() end
         elseif plain(id) and requestedItems[id] == true and plain(success) then
             requestedItems[id] = "loaded"
             itemRevisions[id] = (itemRevisions[id] or 0) + 1
@@ -152,8 +191,7 @@ function market.init(report)
             market.revision = market.revision + 1
         end
     end)
-    local api = auctionAPI()
-    if api and api.RegisterForDBUpdate then auctionCall("RegisterForDBUpdate", market.invalidate) end
+    attachAuctionator()
 end
 
 function market.itemRevision(id)

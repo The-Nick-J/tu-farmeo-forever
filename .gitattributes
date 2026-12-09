@@ -1,0 +1,4 @@
+# Keep shell tools compatible with Git Bash when core.autocrlf is enabled.
+# If the first patch application leaves CRLF, run in Git Bash:
+# git show :tools/verify-addon.sh > tools/verify-addon.sh
+*.sh text eol=lf

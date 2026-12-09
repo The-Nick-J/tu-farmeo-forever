@@ -4,7 +4,8 @@ addon.session = session
 
 local market = addon.market
 local active, history, formats, onReward
-local persistence, characterAtInit
+local persistence, characterAtInit, readProfessionRank
+local measurementSequence = 0
 local lastLineIDs, recentLines, recentIndex = {}, {}, 0
 local openedTransactions = {}
 local transactionEvents = {
@@ -136,15 +137,99 @@ local function elapsedTime(current, now)
     return math.max(0, now - current.started - paused), paused
 end
 
+local function scopeMapID(value)
+    value = plain(value)
+    return type(value) == "number" and value > 0 and value < math.huge and value % 1 == 0 and value or nil
+end
+
+-- Check subzones through their parent; do not trust a cached/secret position.
+local function inScope(target)
+    if not (C_Map and type(C_Map.GetBestMapForUnit) == "function") then return nil end
+    local ok, here = pcall(C_Map.GetBestMapForUnit, "player")
+    here = ok and scopeMapID(here)
+    if not here then return nil end
+    for _ = 1, 8 do
+        if here == target then return true end
+        if type(C_Map.GetMapInfo) ~= "function" then break end
+        local readOK, info = pcall(C_Map.GetMapInfo, here)
+        local parent = readOK and type(plain(info)) == "table" and scopeMapID(info.parentMapID)
+        if not parent or parent == here then break end
+        here = parent
+    end
+    return false
+end
+
 local function syncTransactionPause()
     if not active then return end
-    local shouldPause = next(openedTransactions) ~= nil or active.afk == true or active.manualPause == true
+    local shouldPause = next(openedTransactions) ~= nil or active.afk == true or active.manualPause == true or active.outOfScope
     if shouldPause and not active.pausedAt then
         active.pausedAt = GetTime()
     elseif not shouldPause and active.pausedAt then
         active.pausedSeconds = (active.pausedSeconds or 0) + math.max(0, GetTime() - active.pausedAt)
         active.pausedAt = nil
     end
+end
+
+local function checkScope(leavingWorld)
+    if not active or not active.scopeMap then return end
+    local verified = not leavingWorld and not active.scopeTransition and inScope(active.scopeMap)
+    active.outOfScope = verified ~= true
+    syncTransactionPause()
+end
+
+local function groupRead()
+    local grouped, known
+    if type(IsInGroup) == "function" then
+        local ok, value = pcall(IsInGroup)
+        value = ok and plain(value)
+        if ok and type(value) == "boolean" then
+            known, grouped = true, value
+        end
+    end
+    if type(GetNumGroupMembers) == "function" then
+        local ok, count = pcall(GetNumGroupMembers)
+        count = ok and plain(count)
+        if type(count) == "number" and count >= 0 and count < math.huge and count % 1 == 0 then
+            known = true
+            grouped = grouped or count > 1
+        end
+    end
+    if known then return grouped == true end
+end
+
+local function checkCalibration(force)
+    if not active or not active.materialID or active.pausedAt then return end
+    local grouped = groupRead()
+    if grouped then active.nonSolo = true
+    elseif grouped == nil then active.unverifiedGroup = true end
+    if not active.gatherProfession or active.inconsistentTier then return end
+    local now = GetTime()
+    if not force and active.lastCalibrationCheck and now - active.lastCalibrationCheck < 2 then return end
+    active.lastCalibrationCheck = now
+    local rank = readProfessionRank and plain(readProfessionRank(active.gatherProfession))
+    local tier
+    if type(rank) == "number" and rank >= 1 and rank < math.huge then
+        for _, threshold in ipairs(active.gatherThresholds or {}) do
+            if rank >= threshold then tier = threshold end
+        end
+    end
+    if not tier or tier ~= active.gatherTier then active.inconsistentTier = true end
+end
+
+local function calibrationID()
+    local wall = GetServerTime and scopeMapID(GetServerTime())
+    if not wall then return end
+    local old = persistence and scopeMapID(persistence.measurementSequence) or 0
+    measurementSequence = math.max(measurementSequence, old) + 1
+    if persistence then persistence.measurementSequence = measurementSequence end
+    return ("%d:%d"):format(wall,measurementSequence)
+end
+
+function session.measurement()
+    if not active or not active.materialID then return end
+    local reason = active.nonSolo and "grupo" or active.unverifiedGroup and "grupo sin confirmar"
+        or active.inconsistentTier and "habilidad no comparable" or nil
+    return active.materialID, reason
 end
 
 local function quoteItem(item, force)
@@ -271,13 +356,18 @@ function session.start(spotID, profile)
     profile = type(profile) == "table" and profile or {}
     active = { spotID = spotID, started = GetTime(), coins = 0, items = {}, lines = {},
         character = profile.character, level = profile.level, class = profile.class,
-        profession = profile.profession, deaths = 0, afk = UnitIsAFK and UnitIsAFK("player") or false,
+        profession = profile.profession, scopeMap = scopeMapID(profile.scopeMap),
+        materialID = scopeMapID(profile.materialID), gatherTier = scopeMapID(profile.gatherTier),
+        gatherProfession = profile.gatherProfession, gatherThresholds = profile.gatherThresholds,
+        measurementID = scopeMapID(profile.materialID) and calibrationID() or nil, deaths = 0, afk = UnitIsAFK and UnitIsAFK("player") or false,
         changed = true, skipped = 0, bestReward = 0, streak = 0,
         pausedSeconds = 0,
         values = {}, coinValues = {}, valueIndex = 0, coinIndex = 0,
         available = formats.single ~= nil and formats.stack ~= nil
             and #formats.money > 0 and #formats.coins > 0 and session.eventsAvailable }
+    checkScope(false)
     syncTransactionPause()
+    checkCalibration(true)
 end
 
 function session.running()
@@ -318,6 +408,8 @@ end
 
 function session.live()
     if not active then return end
+    checkScope(false)
+    checkCalibration(false)
     local revision = market.revision
     if active.changed or active.revision ~= revision then
         active.totals = totals(false)
@@ -328,7 +420,7 @@ function session.live()
     end
     local elapsed = elapsedTime(active)
     local reason = active.manualPause and "manual" or next(openedTransactions) and "gestión"
-        or active.afk and "ausencia" or nil
+        or active.afk and "ausencia" or active.outOfScope and "zona" or nil
     return active.totals, elapsed, active.pausedAt ~= nil, reason
 end
 
@@ -382,7 +474,9 @@ local function snapshotEntry(duration, pausedDuration, capturedAt)
         pausedSeconds = math.floor(pausedDuration + .5),
         capturedAt = capturedAt,
         character = active.character, level = active.level, class = active.class, profession = active.profession,
-        deaths = active.deaths or 0,
+        deaths = active.deaths or 0, scopeMap = active.scopeMap,
+        materialID = active.materialID, gatherTier = active.gatherTier, nonSolo = active.nonSolo,
+        measurementID = active.measurementID, inconsistentTier = active.inconsistentTier, unverifiedGroup = active.unverifiedGroup,
         direct = (final.coins + final.vendor) / copperPerGold, auction = final.auction / copperPerGold,
         coinsCopper = final.coins, vendorCopper = final.vendor, auctionNetCopper = final.auction,
         loot = final.loot, lootQuantity = final.quantity, unvaluedQuantity = final.missing,
@@ -399,6 +493,8 @@ end
 
 function session.stop()
     if not active then return end
+    checkScope(false)
+    checkCalibration(true)
     flushReward(active, false)
     local duration, paused = elapsedTime(active)
     local entry = snapshotEntry(duration, paused, GetServerTime and GetServerTime())
@@ -438,14 +534,17 @@ local function restoreSession(character)
     state.changed, state.totals = true, nil
     state.revision, state.activeRevision = nil, nil
     active = state
+    active.scopeMap = scopeMapID(active.scopeMap)
+    checkScope(false)
     syncTransactionPause()
+    checkCalibration(true)
     print(active.manualPause and "Tu Farmeo Forever: sesión recuperada en pausa manual."
         or "Tu Farmeo Forever: sesión de farmeo reanudada tras la recarga.")
 end
 
-function session.init(sessions, guard, reward, savedState, character)
+function session.init(sessions, guard, reward, savedState, character, professionRank)
     history, formats, onReward = sessions, loadFormats(), reward and guard("Aviso de botín", reward)
-    persistence, characterAtInit = savedState, character
+    persistence, characterAtInit, readProfessionRank = savedState, character, professionRank
     local events = CreateFrame("Frame")
     local lootOK, lootRegistered = pcall(events.RegisterEvent, events, lootEvent)
     local moneyOK, moneyRegistered = pcall(events.RegisterEvent, events, moneyEvent)
@@ -455,6 +554,10 @@ function session.init(sessions, guard, reward, savedState, character)
     events:RegisterEvent("PLAYER_LOGOUT")
     pcall(events.RegisterEvent, events, "PLAYER_DEAD")
     pcall(events.RegisterEvent, events, "PLAYER_FLAGS_CHANGED")
+    local zoneEvents = {PLAYER_ENTERING_WORLD = true, PLAYER_LEAVING_WORLD = true,
+        ZONE_CHANGED = true, ZONE_CHANGED_NEW_AREA = true, ZONE_CHANGED_INDOORS = true}
+    for event in pairs(zoneEvents) do pcall(events.RegisterEvent, events, event) end
+    pcall(events.RegisterEvent, events, "GROUP_ROSTER_UPDATE")
     for event in pairs(transactionEvents) do events:RegisterEvent(event) end
     events:SetScript("OnEvent", guard("Sesión", function(_, event, text, ...)
         if event == "PLAYER_LOGIN" then
@@ -462,6 +565,15 @@ function session.init(sessions, guard, reward, savedState, character)
             if not active then restoreSession(guid) end
             return
         end
+        if zoneEvents[event] then
+            if active and active.scopeMap then
+                if event == "PLAYER_LEAVING_WORLD" then active.scopeTransition = true
+                elseif event == "PLAYER_ENTERING_WORLD" then active.scopeTransition = false end
+                checkScope(false)
+            end
+            return
+        end
+        if event == "GROUP_ROSTER_UPDATE" then checkCalibration(false); return end
         local transaction = transactionEvents[event]
         if transaction then
             openedTransactions[transaction] = event:sub(-7) ~= "_CLOSED" and true or nil
@@ -477,11 +589,14 @@ function session.init(sessions, guard, reward, savedState, character)
             return
         end
         if event == "PLAYER_DEAD" then
-            if active and not active.manualPause then active.deaths = (active.deaths or 0) + 1 end
+            checkScope(false)
+            if active and not active.manualPause and not active.outOfScope then active.deaths = (active.deaths or 0) + 1 end
             return
         end
         if not active then return end
         if event == "PLAYER_LOGOUT" then
+            checkScope(false)
+            checkCalibration(true)
             flushReward(active, false)
             local elapsed, paused = elapsedTime(active)
             local savedAt = GetServerTime and GetServerTime()
@@ -492,7 +607,10 @@ function session.init(sessions, guard, reward, savedState, character)
                     profession = active.profession, elapsed = elapsed, pausedSeconds = paused,
                     coins = active.coins, items = active.items, skipped = active.skipped,
                     bestReward = active.bestReward, deaths = active.deaths, available = active.available,
-                    manualPause = active.manualPause,
+                    manualPause = active.manualPause, scopeMap = active.scopeMap,
+                    materialID = active.materialID, gatherTier = active.gatherTier, nonSolo = active.nonSolo,
+                    gatherProfession = active.gatherProfession, gatherThresholds = active.gatherThresholds,
+                    measurementID = active.measurementID, inconsistentTier = active.inconsistentTier, unverifiedGroup = active.unverifiedGroup,
                 }}
             else
                 archive(active.spotID, entry)
@@ -500,7 +618,9 @@ function session.init(sessions, guard, reward, savedState, character)
             active = nil
             return
         end
-        if active.manualPause then return end
+        checkScope(false)
+        checkCalibration(false)
+        if active.manualPause or active.outOfScope or (active.materialID and active.afk) then return end
         text = plain(text)
         local lineID = plain(select(10, ...))
         local validID = type(lineID) == "number" and lineID > 0 and lineID < math.huge
