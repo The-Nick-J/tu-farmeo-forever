@@ -86,8 +86,8 @@ end
 local function planLabel(row, quantity)
     local data = materials.planTime(row, quantity)
     if not data then return "" end
-    if not data.minutes then return "Necesitarías más de una vuelta de 20 min" end
-    if data.outside then return ("Meta: ~%d min a más de 20 min"):format(data.minutes) end
+    if not data.minutes then return "Meta: >1 vuelta (20 min)" end
+    if data.outside then return ("Meta: ~%d a >20 min"):format(data.minutes) end
     if data.slow and data.slow > data.minutes then return ("Meta: ~%d–%d min activos"):format(data.minutes,data.slow) end
     return "Meta: ~" .. minutesText(data.minutes) .. " activos"
 end
@@ -237,6 +237,7 @@ function ui.setup(spots, widgets, actions)
         keyboardHint:SetText("↑ ↓ Elegir · Tab o Enter: cantidad")
         local noItem = field(frame, "GameFontHighlight", 18, 151, 245, mute)
         noItem:SetText("Sin coincidencias.")
+        local usePlan
         for i = 1, 3 do
             local card = CreateFrame("Button", nil, frame)
             card:SetSize(388, 86); card:SetPoint("TOPLEFT", 297, -178 - (i - 1) * 91)
@@ -244,10 +245,14 @@ function ui.setup(spots, widgets, actions)
             card:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
             card.title = field(card, "GameFontHighlight", 10, 8, 368)
             card.metrics = field(card, "GameFontHighlight", 10, 30, 365, mint)
-            card.meta = field(card, "GameFontHighlightSmall", 10, 51, 298, mute)
-            card.plan = field(card, "GameFontHighlightSmall", 10, 68, 298, gold)
-            card.measure = button(card, "Medir", 62, 314, 7, function()
+            card.meta = field(card, "GameFontHighlightSmall", 10, 49, 368, mute)
+            card.plan = field(card, "GameFontHighlightSmall", 10, 68, 163, gold)
+            card.plan:SetMaxLines(1)
+            card.measure = button(card, "Medir", 62, 172, 4, function()
                 if card.route and actions.measure and actions.measure(card.route) then frame:Hide() end
+            end)
+            card.usePlan = button(card, "Usar meta y medir", 137, 239, 4, function()
+                if usePlan then usePlan(card) end
             end)
             card:SetScript("OnEnter", guard("Detalle de ruta de material", function(self)
                 local row = self.route
@@ -347,6 +352,15 @@ function ui.setup(spots, widgets, actions)
             readBags()
             updatePlan()
         end)
+        usePlan = function(card)
+            if not (activeItem and card.route and card.route.itemID == activeItem[1]
+                and card.measure:IsShown() and actions.measure) then return end
+            readBags() -- Recheck inventory at the moment the player accepts the target.
+            updatePlan()
+            local needed = materials.remaining(amounts[activeItem[1]], knownCount)
+            if useBags and knownCount == nil then return end
+            if needed and needed > 0 and actions.measure(card.route, needed) then frame:Hide() end
+        end
         updatePlan = function()
             local amount = activeItem and amounts[activeItem[1]]
             local needed = materials.remaining(amount, knownCount)
@@ -364,7 +378,11 @@ function ui.setup(spots, widgets, actions)
             else
                 compare:SetText("Compra: sin cotización vigente")
             end
-            for _, card in ipairs(cards) do card.plan:SetText(planLabel(card.route, needed)) end
+            for _, card in ipairs(cards) do
+                card.plan:SetText(planLabel(card.route, needed))
+                card.usePlan:SetShown(card.route ~= nil and card.measure:IsShown()
+                    and needed ~= nil and needed > 0 and (not useBags or knownCount ~= nil))
+            end
             marketHint:SetText(amount and
                 (useBags and knownCount == nil and "No pude leer tus bolsas; el cálculo usa la cantidad completa."
                 or "Meta en tiempo activo, sin viaje. El escaneo no garantiza precio ni stock.")

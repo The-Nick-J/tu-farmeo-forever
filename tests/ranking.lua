@@ -206,6 +206,14 @@ for _, frame in ipairs(UIParent.children) do
     assert(not child(frame, "Button", "Guardar"))
 end
 assert(child(hud, "FontString", "Lista para iniciar"))
+for _, title in ipairs({"TIEMPO ACTIVO", "TOTAL ESTIMADO", "ORO/H ESTIMADO", "—"}) do
+    assert(child(hud, "FontString", title))
+end
+assert(child(hud, "Button", "Materiales") and child(hud, "Button", "Buscar") and child(hud, "Button", "Top") and child(hud, "Button", "Historial"))
+local pauseButton = assert(child(hud, "Button", "Pausar"))
+SlashCmdList.TUFARMEOFOREVER("meta oro 4")
+assert(child(hud, "FontString", "Meta · 0.0 / 4.0 oro estimado"))
+
 assert(child(hud, "Button", "Detalles")).scripts.OnClick()
 local hudLoot
 for _, element in ipairs(hud.children) do
@@ -217,9 +225,11 @@ local start = assert(child(hud, "Button", "Iniciar"))
 start.scripts.OnClick()
 assert(start.text == "Detener" and ticker and not ticker.cancelled)
 assert(not hud.scripts.OnUpdate)
-SlashCmdList.TUFARMEOFOREVER("pausa")
+pauseButton.scripts.OnClick(pauseButton)
+assert(pauseButton:GetText() == "Continuar")
 assert(child(hud, "FontString", "Pausada · manual") and start.text == "Detener")
-SlashCmdList.TUFARMEOFOREVER("continuar")
+pauseButton.scripts.OnClick(pauseButton)
+assert(pauseButton:GetText() == "Pausar")
 assert(child(hud, "FontString", "En curso") and start.text == "Detener")
 hud:Hide()
 assert(ticker.cancelled)
@@ -234,6 +244,8 @@ assert(hud:IsShown())
 assert(not ticker.cancelled)
 ticker.tick()
 local timeLabel = assert(child(hud, "FontString", "10:00"))
+assert(child(hud, "FontString", "12.00"))
+assert(child(hud, "FontString", "Meta · 2.0 / 4.0 oro estimado"))
 local writes = timeLabel.textWrites
 for _ = 1, 4 do ticker.tick() end
 assert(timeLabel.textWrites == writes)

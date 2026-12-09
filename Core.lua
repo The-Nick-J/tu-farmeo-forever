@@ -154,7 +154,32 @@ local function button(parent, title, width, x, y, callback)
     return b
 end
 
+local hudHeight, hudWidth = 260, 404
+local function hudButton(parent, title, width, x, y, primary, callback)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(width, 26)
+    b:SetPoint("BOTTOMLEFT", x, y)
+    b:SetNormalFontObject(primary and "GameFontHighlight" or "GameFontHighlightSmall")
+    b:SetDisabledFontObject("GameFontDisableSmall")
+    local label = b:CreateFontString(nil, "OVERLAY", primary and "GameFontHighlight" or "GameFontHighlightSmall")
+    label:SetAllPoints()
+    label:SetJustifyH("CENTER")
+    b:SetFontString(label)
+    local t = b:CreateTexture(nil, "BACKGROUND")
+    t:SetAllPoints()
+    if primary then t:SetColorTexture(.35, .24, .09, 1) else t:SetColorTexture(.11, .14, .18, 1) end
+    b:SetNormalTexture(t)
+    local hover = b:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    hover:SetColorTexture(1, .77, .37, .15)
+    b:SetHighlightTexture(hover)
+    b:SetText(title)
+    b:SetScript("OnClick", guard(title, callback))
+    return b
+end
+
 local hud, title, zoneLabel, details, timeValue, moneyValue, status, startButton, detailsButton
+local paceValue, goalLine, goalTrack, goalFill, pauseButton
 local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout, goalButton, goalPopup
 local showSearch, openSpotMap
 local detailsOpen, hudTicker = false, nil
@@ -166,7 +191,7 @@ local function setTextIfChanged(label, text)
 end
 
 
-local reward, rewardCaption, rewardValue, rewardCoin, rewardGlow, motion, metricsBackground, savedStyle
+local reward, rewardCaption, rewardValue, rewardCoin, rewardGlow, motion
 local rewardParticles = {}
 local rewardPillars = {}
 local displayedCopper, rewardSerial = nil, 0
@@ -355,7 +380,7 @@ local function refreshTimer(force)
             elapsed, saved = entry.seconds, true
             total = { coins = entry.coinsCopper, vendor = entry.vendorCopper, auction = entry.auctionNetCopper,
                 missing = entry.unvaluedQuantity, quantity = entry.lootQuantity,
-                available = entry.captureAvailable, skipped = entry.skipped, best = entry.bestRewardCopper }
+                available = entry.captureAvailable, skipped = entry.skipped, best = entry.bestRewardCopper, loot = entry.loot }
         end
     end
     local seconds = math.floor(elapsed or 0)
@@ -366,6 +391,10 @@ local function refreshTimer(force)
     local copper = total and total.coins + total.vendor + total.auction or 0
     setTextIfChanged(timeValue, ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
     if not motion then displayCoins(copper) end
+    local hourly = total and seconds >= 60 and copper * .36 / elapsed
+    setTextIfChanged(paceValue, hourly and ("%.2f"):format(hourly) or "—")
+    if not total or saved then pauseButton:Disable() else pauseButton:Enable() end
+    pauseButton:SetText(pauseReason == "manual" and "Continuar" or "Pausar")
     local partial = total and (not total.available or total.skipped > 0 or total.missing > 0)
     local state = saved and "Última sesión guardada"
         or (paused and (pauseReason == "manual" and "Pausada · manual"
@@ -380,22 +409,27 @@ local function refreshTimer(force)
     if saved and total.best then
         state = "Guardada · Mejor recogida " .. coinText(total.best, 12, true) .. (partial and " · Parcial" or "")
     end
+    local goalText, progress
     if db.goalGoldCopper then
-        state = state .. (" · Meta %.1f/%.1f oro"):format(copper / 10000, db.goalGoldCopper / 10000)
+        goalText = ("Meta · %.1f / %.1f oro estimado"):format(copper / 10000, db.goalGoldCopper / 10000)
+        if db.goalGoldCopper > 0 then progress = copper / db.goalGoldCopper end
     elseif db.goalItemID then
         local count = total and total.lootByID and total.lootByID[db.goalItemID] or 0
         if saved and total and total.loot then
-            count = 0
             for _, item in pairs(total.loot) do if item.itemID == db.goalItemID then count = count + (item.quantity or 0) end end
         end
-        state = state .. (" · Meta %d/%d %s"):format(count, db.goalItemCount or 0, db.goalItemName or "")
+        goalText = ("Meta · %d / %d %s"):format(count, db.goalItemCount or 0, db.goalItemName or "")
+        if (db.goalItemCount or 0) > 0 then progress = count / db.goalItemCount end
     end
+    setTextIfChanged(goalLine, goalText or (saved and "Revisa el botín en Historial." or
+        total and (hourly and "Detalles separa monedas, vendedor y subasta." or "El oro/h estimado aparece al minuto.")
+        or "Busca una ruta o inicia el registro."))
+    goalTrack:SetShown(progress ~= nil)
+    goalFill:SetShown(progress ~= nil and progress > 0)
+    if progress and progress > 0 then goalFill:SetWidth(372 * math.min(1, progress)) end
+    local color = paused and {.99, .77, .36} or total and {.40, .82, .68} or {.68, .72, .79}
+    status:SetTextColor(color[1], color[2], color[3])
     setTextIfChanged(status, state)
-    if saved ~= savedStyle then
-        savedStyle = saved
-        if saved then metricsBackground:SetColorTexture(.14, .25, .19, .93)
-        else metricsBackground:SetColorTexture(.20, .16, .10, .85) end
-    end
 
     if detailsOpen then
         local text = ("%s\n%s\n\n%s"):format(addon.enemyNames.targetText(spot), spot.loot, personalSummary)
@@ -405,11 +439,11 @@ local function refreshTimer(force)
                 total.coins / 10000, total.vendor / 10000, total.auction / 10000, hourly, total.quantity, total.missing)
         end
         if setTextIfChanged(details, text) or force then
-            local height = 178 + details:GetStringHeight()
+            local height = hudHeight + details:GetStringHeight() + 8
             if hud:GetHeight() ~= height then hud:SetHeight(height) end
         end
-    elseif force and hud:GetHeight() ~= 172 then
-        hud:SetHeight(172)
+    elseif force and hud:GetHeight() ~= hudHeight then
+        hud:SetHeight(hudHeight)
     end
 end
 
@@ -466,7 +500,9 @@ local function selectSpot(index)
 end
 
 local function buildHUD()
-    hud = panel(UIParent, 330, 172)
+    hud = panel(UIParent, hudWidth, hudHeight)
+    hud:SetBackdropColor(.045, .055, .073, .98)
+    hud:SetBackdropBorderColor(.29, .34, .43)
     hud:SetFrameStrata("MEDIUM")
     hud:SetPoint("RIGHT", -40, 40)
     hud:SetClampedToScreen(true)
@@ -485,35 +521,48 @@ local function buildHUD()
         hud:ClearAllPoints()
         hud:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
     end
-    title = makeLabel(hud, "GameFontNormalLarge", 14, -13, 248)
+    local function plate(x, y, width, height, r, g, b)
+        local t = hud:CreateTexture(nil, "BACKGROUND", nil, 1)
+        t:SetSize(width, height)
+        t:SetPoint("TOPLEFT", x, -y)
+        t:SetColorTexture(r, g, b, 1)
+        return t
+    end
+    plate(16, 13, 20, 2, .93, .69, .33)
+    local eyebrow = makeLabel(hud, "GameFontHighlightSmall", 43, -8, 190)
+    eyebrow:SetText("TU FARMEO FOREVER")
+    eyebrow:SetTextColor(.93, .74, .43)
+    title = makeLabel(hud, "GameFontHighlightLarge", 16, -26, 256)
     title:SetMaxLines(1)
-    zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 14, -35, 302)
+    zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 16, -51, 372)
     zoneLabel:SetMaxLines(1)
-    zoneLabel:SetTextColor(.77, .73, .66)
-    metricsBackground = hud:CreateTexture(nil, "BACKGROUND", nil, 1)
-    metricsBackground:SetSize(302, 57)
-    metricsBackground:SetPoint("TOPLEFT", 14, -53)
-    local divider = hud:CreateTexture(nil, "BACKGROUND", nil, 2)
-    divider:SetSize(1, 32)
-    divider:SetPoint("TOPLEFT", 145, -65)
-    divider:SetColorTexture(.54, .43, .27, .7)
-    makeLabel(hud, "GameFontHighlightSmall", 25, -61, 106):SetText("Tiempo")
-    makeLabel(hud, "GameFontHighlightSmall", 158, -61, 148):SetText("Acumulado")
-    local clock = hud:CreateTexture(nil, "ARTWORK")
-    clock:SetSize(18, 18)
-    clock:SetPoint("TOPLEFT", 25, -81)
-    clock:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_01")
-    clock:SetTexCoord(.08, .92, .08, .92)
-    timeValue = makeLabel(hud, "GameFontHighlightLarge", 49, -80, 89)
-    moneyValue = makeLabel(hud, "GameFontHighlightLarge", 158, -80, 152)
-    status = makeLabel(hud, "GameFontHighlightSmall", 14, -120, 302)
-    status:SetTextColor(.77, .73, .66)
-    details = makeLabel(hud, "GameFontHighlightSmall", 14, -140, 302)
+    zoneLabel:SetTextColor(.68, .72, .80)
+    local function card(x, caption, width)
+        plate(x, 74, width, 52, .080, .103, .137)
+        local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 10, -82, width - 18)
+        captionLabel:SetText(caption)
+        captionLabel:SetTextColor(.65, .72, .82)
+        return makeLabel(hud, "GameFontHighlightLarge", x + 10, -100, width - 20)
+    end
+    timeValue = card(16, "TIEMPO ACTIVO", 104)
+    moneyValue = card(128, "TOTAL ESTIMADO", 134)
+    paceValue = card(270, "ORO/H ESTIMADO", 118)
+    moneyValue:SetTextColor(1, .83, .50)
+    paceValue:SetTextColor(1, .83, .50)
+    status = makeLabel(hud, "GameFontHighlightSmall", 16, -136, 372)
+    status:SetMaxLines(1)
+    goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -156, 372)
+    goalLine:SetMaxLines(1)
+    goalLine:SetTextColor(.68, .72, .80)
+    goalTrack = plate(16, 173, 372, 3, .15, .18, .24)
+    goalFill = plate(16, 173, 1, 3, .91, .67, .31)
+    goalFill:SetDrawLayer("ARTWORK")
+    details = makeLabel(hud, "GameFontHighlightSmall", 16, -190, 372)
     details:SetSpacing(3)
     local close = CreateFrame("Button", nil, hud, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -3, -2)
     volumeButton = CreateFrame("Button", nil, hud, "UIPanelButtonTemplate")
-    volumeButton:SetSize(26, 22)
+    volumeButton:SetSize(34, 26)
     volumeButton:SetPoint("TOPRIGHT", -31, -6)
     volumeButton:SetText("SFX")
     volumeButton:SetScript("OnClick", guard("Volumen de recompensa", function()
@@ -547,7 +596,7 @@ local function buildHUD()
     button(volumePopup, "Probar", 62, 72, 6, function() playRewardSound(true, true) end)
     volumePopup:Hide()
 
-    startButton = button(hud, "Iniciar", 58, 14, 11, function()
+    startButton = hudButton(hud, "Iniciar", 88, 16, 46, true, function()
         clearReward()
         if session.running() then session.stop() else
             local _, class = UnitClass("player")
@@ -575,20 +624,30 @@ local function buildHUD()
         detailsOpen = false
         refresh()
     end)
-    button(hud, "Mapa", 58, 76, 11, function() openSpotMap(spots[selected]) end)
-    detailsButton = button(hud, "Detalles", 66, 138, 11, function()
+    pauseButton = hudButton(hud, "Pausar", 88, 112, 46, false, function()
+        local _, _, _, reason = session.live()
+        if session.setManualPause(reason ~= "manual") then refreshTimer(true) end
+    end)
+    detailsButton = hudButton(hud, "Detalles", 88, 208, 46, false, function()
         detailsOpen = not detailsOpen
         refresh()
     end)
-    goalButton = button(hud, "Meta", 54, 208, 11, function()
+    hudButton(hud, "Mapa", 84, 304, 46, false, function() openSpotMap(spots[selected]) end)
+    hudButton(hud, "Materiales", 84, 16, 12, false, function() showMaterials() end)
+    hudButton(hud, "Buscar", 65, 106, 12, false, function() showSearch() end)
+    hudButton(hud, "Top", 50, 177, 12, false, function() showTop() end)
+    hudButton(hud, "Historial", 80, 233, 12, false, function() showJournal() end)
+    goalButton = hudButton(hud, "Meta", 69, 319, 12, false, function()
         if goalPopup then goalPopup:SetShown(not goalPopup:IsShown()) end
     end)
-    effectsButton = button(hud, "FX: Sí", 54, 266, 11, function()
+    effectsButton = hudButton(hud, "FX: Sí", 50, 259, 222, false, function()
         local enabled = db.rewardEffects ~= false or db.rewardSound ~= false
         db.rewardEffects, db.rewardSound = not enabled, not enabled
         if enabled then clearReward(); refreshTimer(true) end
         syncEffectsButton()
     end)
+    effectsButton:ClearAllPoints()
+    effectsButton:SetPoint("TOPRIGHT", -68, -6)
     effectsButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText("Sonidos y animaciones", 1, .82, .38)
@@ -1536,8 +1595,22 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
         openSpotMap = addon.navigation.mapAction(prepareMap, report)
         showMaterials = addon.materialsUI.setup(spots, {panel = panel, label = makeLabel, button = button, guard = guard}, {
             map = openSpotMap,
-            measure = function(row)
+            measure = function(row, plannedCount)
                 local spot = row.spot
+                local goalName
+                if plannedCount ~= nil then
+                    goalName = addon.materials.name(row.itemID)
+                    if not (goalName and addon.materials.quantity(plannedCount) == plannedCount) then return false end
+                    if session.running() then
+                        print("Tu Farmeo Forever: termina el farmeo actual antes de usar una nueva meta.")
+                        return false
+                    end
+                    if db.goalGoldCopper or db.goalItemID and
+                        (db.goalItemID ~= row.itemID or db.goalItemCount ~= plannedCount) then
+                        print("Tu Farmeo Forever: ya tienes una meta. Usa Medir para conservarla o bórrala desde Meta.")
+                        return false
+                    end
+                end
                 if session.running() then
                     if spots[selected].id == spot.id and session.measurement() == row.itemID then
                         selectSpot(selected)
@@ -1548,8 +1621,9 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 end
                 for i, candidate in ipairs(spots) do
                     if candidate.id == spot.id then
-                        if not session.running() then
-                            measurementRoute = {spotID = spot.id, itemID = row.itemID, gathering = row.gathering}
+                        measurementRoute = {spotID = spot.id, itemID = row.itemID, gathering = row.gathering}
+                        if goalName then
+                            db.goalItemID, db.goalItemName, db.goalItemCount = row.itemID, goalName, plannedCount
                         end
                         selectSpot(i)
                         return true

@@ -4,7 +4,8 @@ local addon, map, group, age, price = {}, 1441, 0, 0, 1000
 TuFarmeoForeverDB = {rewardSound=false, rewardEffects=false}
 LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE = "Recibes botín: %s", "Recibes botín: %sx%d"
 YOU_LOOT_MONEY = "Obtienes %s"
-function GetServerTime() return 100000 + GetTime() end
+local serverClockOffset = 100000
+function GetServerTime() return serverClockOffset + GetTime() end
 function GetNumGroupMembers() return group end
 C_Timer.After = function() end
 C_Map = {GetBestMapForUnit=function() return map end, GetMapInfo=function(id)
@@ -19,10 +20,13 @@ Auctionator={API={v1={
     GetAuctionAgeByItemLink=function() return age end,
     IsAuctionDataExactByItemLink=function() return true end,
 }}}
-for line in io.lines("TuFarmeoForever.toc") do
-    local file=line:match("^%s*([^#%s]%S*)%s*$")
-    if file then assert(loadfile(file))("TuFarmeoForever",addon) end
+local function loadAddon()
+    for line in io.lines("TuFarmeoForever.toc") do
+        local file=line:match("^%s*([^#%s]%S*)%s*$")
+        if file then assert(loadfile(file))("TuFarmeoForever",addon) end
+    end
 end
+loadAddon()
 local function event(name,...)
     local count = #frames
     for i=1,count do
@@ -51,25 +55,76 @@ local function openSilk()
     SlashCmdList.TUFARMEOFOREVER("materiales 4306")
     return assert(TuFarmeoForeverMaterials)
 end
-local function measure(ui)
+local function measure(ui, action)
     for _,f in ipairs(ui.children) do
-        if type(f.route)=="table" and f.route.spot.id=="needles-harpias" then click(assert(f.measure)); return end
+        if type(f.route)=="table" and f.route.spot.id=="needles-harpias" then local target = assert(f[action or "measure"]); assert(target:IsVisible()); click(target); return end
     end
     error("Silk route not visible")
 end
 event("ADDON_LOADED", "TuFarmeoForever")
 event("PLAYER_LOGIN")
 local ui=openSilk()
-measure(ui)
+local qty=assert(TuFarmeoForeverMaterialsQuantity)
+assert(not button("Usar meta y medir"))
+local bagCount = 40
+C_Item.GetItemCount = function() return bagCount end
+qty:SetText("40")
+click(assert(button("Contar bolsas")))
+assert(not button("Usar meta y medir") and label(ui, "Meta cubierta con tus bolsas"))
+bagCount=nil
+event("BAG_UPDATE_DELAYED")
+assert(not button("Usar meta y medir") and label(ui, "Sin lectura de bolsas"))
+bagCount=12
+event("BAG_UPDATE_DELAYED")
+assert(button("Usar meta y medir"))
+SlashCmdList.TUFARMEOFOREVER("meta oro 4")
+assert(table.remove(messages):find("meta fijada",1,true))
+measure(ui,"usePlan")
+assert(ui:IsShown() and TuFarmeoForeverDB.goalGoldCopper==40000 and not addon.session.running())
+assert(table.remove(messages):find("ya tienes una meta",1,true))
+SlashCmdList.TUFARMEOFOREVER("meta borrar")
+assert(table.remove(messages):find("meta borrada",1,true))
+measure(ui,"usePlan")
+assert(TuFarmeoForeverDB.goalItemID==4306 and TuFarmeoForeverDB.goalItemCount==28)
+assert(not addon.session.running())
 assert(not ui:IsShown() and TuFarmeoForeverDB.selected=="needles-harpias")
 local start=assert(button("Iniciar"))
 assert(label(start.parent,"Medición · Paño de seda"))
 click(start)
 advance(150); loot(5)
+click(assert(button("Pausar")))
+assert(label(start.parent, "5 / 28 Paño de seda"))
+loot(200)
+-- Reconstruct the entire UI and addon from a SavedVariables snapshot.
+local function savedCopy(value)
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for key, item in pairs(value) do copy[key] = savedCopy(item) end
+    return copy
+end
+event("PLAYER_LOGOUT")
+assert(TuFarmeoForeverDB.activeSession and TuFarmeoForeverDB.goalItemCount==28)
+local persisted = savedCopy(TuFarmeoForeverDB)
+serverClockOffset = GetServerTime() + 15
+frames, messages, advance = dofile("tests/support/fake-ui.lua")
+C_Timer.After = function() end
+TuFarmeoForeverDB, addon = persisted, {}
+loadAddon()
+event("ADDON_LOADED", "TuFarmeoForever")
+event("PLAYER_LOGIN")
+assert(table.remove(messages):find("recuperada en pausa manual",1,true))
+SlashCmdList.TUFARMEOFOREVER("")
+local resumed = assert(button("Continuar"))
+local reloadedHUD = resumed.parent
+assert(label(reloadedHUD, "5 / 28 Paño de seda") and label(reloadedHUD, "02:30"))
+assert(addon.session.running() and addon.session.measurement()==4306)
+click(resumed)
+assert(label(reloadedHUD, "5 / 28 Paño de seda"))
 event("MAIL_SHOW"); advance(45); event("MAIL_CLOSED")
 map=123; event("ZONE_CHANGED_NEW_AREA"); loot(30); advance(45)
 map=90001; event("ZONE_CHANGED_INDOORS"); advance(150); loot(5)
 click(assert(button("Detener")))
+assert(label(reloadedHUD, "10 / 28 Paño de seda"))
 local a=assert(TuFarmeoForeverDB.sessions["needles-harpias"][1])
 assert(a.measurementID and not a.nonSolo and not a.unverifiedGroup and a.seconds==300 and a.pausedSeconds==90 and a.lootQuantity==10)
 ui=openSilk()
@@ -90,11 +145,15 @@ assert(TuFarmeoForeverDB.sessions["needles-harpias"][3].nonSolo)
 ui=openSilk()
 assert(label(ui,"120.0 u/h") and not label(ui,"3 sesiones propias"))
 ui:Hide()
-local hud=start.parent
+local hud=reloadedHUD
 hud:Show()
 click(assert(button("Iniciar"))) -- Same route, but now a regular session.
 assert(addon.session.running() and not addon.session.measurement())
 ui=openSilk()
+assert(TuFarmeoForeverMaterialsQuantity):SetText("28")
+measure(ui,"usePlan")
+assert(ui:IsShown() and TuFarmeoForeverDB.goalItemCount==28 and not addon.session.measurement())
+assert(table.remove(messages):find("termina el farmeo actual",1,true))
 measure(ui)
 assert(ui:IsShown() and addon.session.running() and not addon.session.measurement())
 assert(messages[#messages]:find("termina el farmeo actual",1,true))
