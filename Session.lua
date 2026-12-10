@@ -449,6 +449,58 @@ function session.personalRate(sessionsBySpot, spotID, character, level, class)
     if seconds >= 300 and count > 0 then return copper * 3600 / seconds / copperPerGold, count, seconds end
 end
 
+function session.latestLoot(sessionsBySpot, spotID, character)
+    if type(character) ~= "string" or character == "" then return end
+    local list = (sessionsBySpot or {})[spotID] or {}
+    for i = #list, 1, -1 do
+        local entry = list[i]
+        if entry.capture == "loot" and entry.character == character then return entry end
+    end
+end
+
+local function nonnegative(value)
+    if type(value) == "number" and value >= 0 and value < math.huge then return value end
+end
+
+local function goalSnapshot()
+    if not persistence then return end
+    local gold = nonnegative(persistence.goalGoldCopper)
+    if gold and gold > 0 then return {kind="gold", target=gold} end
+    local id, count = scopeMapID(persistence.goalItemID), scopeMapID(persistence.goalItemCount)
+    if id and count then
+        local name = persistence.goalItemName
+        return {kind="item", itemID=id, target=count, name=type(name)=="string" and name or nil}
+    end
+end
+
+-- Display historical totals only. Never read today's market or goal here.
+function session.recap(entry)
+    if type(entry) ~= "table" or entry.capture ~= "loot" then return end
+    local r = {seconds=nonnegative(entry.seconds), coins=nonnegative(entry.coinsCopper),
+        vendor=nonnegative(entry.vendorCopper), auction=nonnegative(entry.auctionNetCopper),
+        missing=nonnegative(entry.unvaluedQuantity) or 0, skipped=nonnegative(entry.skipped) or 0,
+        paused=nonnegative(entry.pausedSeconds) or 0}
+    r.partial = entry.captureAvailable ~= true or r.missing > 0 or r.skipped > 0
+    if r.coins and r.vendor and r.auction then r.total = r.coins+r.vendor+r.auction end
+    if r.seconds and r.seconds >= 60 and r.total then
+        r.goldPerHour = r.total * 3600 / r.seconds / copperPerGold
+        r.preliminary = r.seconds < 300
+    end
+    local g = entry.goal
+    if type(g)=="table" and nonnegative(g.target) and g.target>0 then
+        if g.kind=="gold" and r.total then
+            r.goal={kind="gold",target=g.target,count=r.total}
+        elseif g.kind=="item" and scopeMapID(g.target) and scopeMapID(g.itemID) and type(entry.loot)=="table" then
+            local count=0
+            for _,item in pairs(entry.loot) do
+                if type(item)=="table" and item.itemID==g.itemID then count=count+(scopeMapID(item.quantity) or 0) end
+            end
+            r.goal={kind="item",target=g.target,count=count,itemID=g.itemID,name=g.name}
+        end
+    end
+    return r
+end
+
 function session.history(sessionsBySpot, character, limit)
     local entries = {}
     for spotID, list in pairs(sessionsBySpot or {}) do
@@ -465,12 +517,12 @@ function session.history(sessionsBySpot, character, limit)
     return entries
 end
 
-local function snapshotEntry(duration, pausedDuration, capturedAt)
+local function snapshotEntry(duration, pausedDuration, capturedAt, ignoreGoal)
     local revision = market.revision
     local final = totals(true)
     if revision ~= market.revision then final = totals(true) end
     return {
-        capture = "loot", seconds = math.max(1, math.floor(duration + .5)),
+        capture = "loot", seconds = math.max(1, math.floor(duration + .5)), goal = not ignoreGoal and goalSnapshot() or nil,
         pausedSeconds = math.floor(pausedDuration + .5),
         capturedAt = capturedAt,
         character = active.character, level = active.level, class = active.class, profession = active.profession,
@@ -519,7 +571,7 @@ local function restoreSession(character)
     if not resume then
         active = state -- Older beta snapshots did not store the final history entry.
         local entry = type(saved.entry) == "table" and saved.entry
-            or snapshotEntry(elapsed, paused, saved.savedAt)
+            or snapshotEntry(elapsed, paused, saved.savedAt, true)
         archive(state.spotID, entry)
         active = nil
         return

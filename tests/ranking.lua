@@ -326,7 +326,10 @@ local function containsText(parent, needle)
         if type(value) == "string" and value:find(needle, 1, true) then return element end
     end
 end
-local detail = assert(containsText(journal, "Monedas recogidas: 1 o 00 p 00 c"))
+assert(containsText(journal, "Monedas recogidas") and containsText(journal, "1 o 00 p 00 c"))
+assert(containsText(journal, "Valor de vendedor") and containsText(journal, "1 o 02 p 00 c"))
+assert(containsText(journal, "AH potencial (neta)") and containsText(journal, "2 o 34 p 56 c"))
+local detail = assert(containsText(journal, "3 × Tela del águila"))
 local display = detail:GetText()
 local first = assert(display:find("3 × Tela del águila · 2 o 34 p 56 c (subasta neta estimada)", 1, true))
 local second = assert(display:find("2 × Tela del oso · 1 o 02 p 00 c (vendedor)", 1, true))

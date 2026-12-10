@@ -263,7 +263,7 @@ end
 
 function navigation.setup(spots, ui, actions)
     local panel, label, button, guard = ui.panel, ui.label, ui.button, ui.guard
-        local top, menu, minimapButton, help, journal, renderJournal
+    local top, menu, minimapButton, help, journal, renderJournal
 
     local function playerLevel()
         return math.max(1, UnitLevel("player") or 1)
@@ -496,37 +496,88 @@ function navigation.setup(spots, ui, actions)
         help:Show()
     end
 
-    local function showJournal()
+    local preferredResult
+    local function showJournal(result)
+        preferredResult = type(result)=="table" and result.entry and result or nil
         if menu then menu:Hide() end
         if not journal then
-            journal = panel(UIParent, 420, 448, "TuFarmeoForeverJournal")
-            journal:SetPoint("CENTER", 0, 24); journal:SetFrameStrata("DIALOG"); journal:EnableMouse(true)
+            journal = panel(UIParent, 550, 566, "TuFarmeoForeverJournal")
+            journal:SetBackdropColor(.045, .055, .073, .98)
+            journal:SetBackdropBorderColor(.29, .34, .43)
+            journal:SetPoint("CENTER"); journal:SetFrameStrata("DIALOG"); journal:EnableMouse(true)
             journal:SetClampedToScreen(true)
             if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = journal:GetName() end
             label(journal, "GameFontNormalLarge", 16, -16, 340):SetText("Tus últimas sesiones")
             local close = CreateFrame("Button", nil, journal, "UIPanelCloseButton")
             close:SetPoint("TOPRIGHT", -4, -4)
-            local detailTitle = label(journal, "GameFontNormal", 16, -319, 385)
+            local bg = journal:CreateTexture(nil,"BACKGROUND",nil,1)
+            bg:SetPoint("TOPLEFT",12,-306)
+            bg:SetSize(526,220)
+            bg:SetColorTexture(.078,.105,.15,1)
+            local detailTitle = label(journal, "GameFontNormalLarge", 24, -316, 505)
             detailTitle:SetMaxLines(1)
-            local detail = label(journal, "GameFontHighlightSmall", 16, -343, 385)
+            local amounts = {}
+            for i, caption in ipairs({"Monedas recogidas", "Valor de vendedor", "AH potencial (neta)"}) do
+                local x = 24 + (i - 1) * 168
+                local heading = label(journal, "GameFontHighlightSmall", x, -344, 158)
+                heading:SetTextColor(.72, .77, .85)
+                heading:SetText(caption)
+                local value = label(journal, "GameFontHighlight", x, -362, 158)
+                value:SetMaxLines(1)
+                amounts[i] = value
+            end
+            local timing = label(journal, "GameFontHighlightSmall", 24, -389, 500)
+            timing:SetMaxLines(1)
+            local goal = label(journal, "GameFontNormal", 24, -409, 500)
+            goal:SetMaxLines(1)
+            local detail = label(journal, "GameFontHighlightSmall", 24, -436, 500)
             detail:SetMaxLines(5)
             detail:SetSpacing(3)
-            local selectedRow
+            local selectedRow, selectedSpot
+            local mapButton = button(journal,"Ver en el mapa",126,24,16,function()
+                if selectedSpot and actions.map then
+                    journal:Hide()
+                    actions.map(selectedSpot)
+                end
+            end)
             local function showLoot(row)
                 if selectedRow then selectedRow:UnlockHighlight() end
                 selectedRow = row and row.record and row or nil
                 if selectedRow then selectedRow:LockHighlight() end
                 local record = row and row.record
+                selectedSpot = row and row.spot
+                mapButton:SetShown(selectedSpot ~= nil and actions.map ~= nil)
                 if not record then
-                    detailTitle:SetText("Botín guardado")
+                    detailTitle:SetText("Resultado de la sesión")
+                    for _, value in ipairs(amounts) do value:SetText("—") end
+                    timing:SetText(""); goal:SetText("")
                     detail:SetText("Todavía no hay sesiones guardadas.")
                     return
                 end
                 local entry, lines = record.entry, {}
-                detailTitle:SetText("Botín guardado · " .. row.spotName)
-                lines[1] = "Monedas recogidas: " .. journalMoney(entry.coinsCopper)
+                local summary = addon.session.recap(entry)
+                local function amount(coins) return coins and journalMoney(coins) or "n/d" end
+                detailTitle:SetText("Resultado · " .. row.spotName)
+                amounts[1]:SetText(amount(summary.coins))
+                amounts[2]:SetText(amount(summary.vendor))
+                amounts[3]:SetText(amount(summary.auction))
+                local active = math.floor(summary.seconds or 0)
+                local rateNote = summary.goldPerHour and ("%.2f oro/h estimado%s"):format(
+                    summary.goldPerHour, summary.preliminary and " (preliminar)" or "")
+                    or active < 60 and "Muestra corta: sin oro/h" or "Sin oro/h"
+                timing:SetText(("%d:%02d activos  ·  %s%s"):format(math.floor(active/60),active%60,rateNote,
+                    summary.partial and "  ·  Registro parcial" or ""))
+                local g = summary.goal
+                if not g then
+                    goal:SetText("Sin meta guardada")
+                elseif g.kind=="gold" then
+                    goal:SetText(("Meta guardada: %.1f / %.1f oro estimado"):format(g.count/10000,g.target/10000))
+                else
+                    goal:SetText(("Meta guardada: %d / %d %s"):format(g.count,g.target,
+                        type(g.name)=="string" and g.name or addon.materials.name(g.itemID) or ("Objeto "..g.itemID)))
+                end
                 local loot = journalLoot(entry)
-                if #loot == 0 then lines[2] = "Sin detalle de objetos para esta sesión." end
+                if #loot == 0 then lines[1] = "Sin detalle de objetos para esta sesión." end
                 for i = 1, math.min(3, #loot) do
                     local item = loot[i]
                     local source = item.source == "Auctionator" and " (subasta neta estimada)"
@@ -540,41 +591,58 @@ function navigation.setup(spots, ui, actions)
             local rows = {}
             for i = 1, 8 do
                 local row = CreateFrame("Button", nil, journal)
-                row:SetSize(388, 32)
+                row:SetSize(518, 32)
                 row:SetPoint("TOPLEFT", 16, -47 - (i - 1) * 32)
                 row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-                row.text = label(row, "GameFontHighlightSmall", 2, -1, 384)
+                row.text = label(row, "GameFontHighlightSmall", 2, -1, 510)
                 row.text:SetMaxLines(2)
                 row:SetScript("OnClick", guard("Ver botín de sesión", showLoot))
                 rows[i] = row
             end
             renderJournal = guard("Historial", function()
                 local history = actions.history and actions.history() or {}
+                local selectedIndex=1
+                if preferredResult then
+                    local found
+                    for i, record in ipairs(history) do
+                        if record.entry == preferredResult.entry then found=i; break end
+                    end
+                    if found then selectedIndex=found else table.insert(history,1,preferredResult) end
+                    preferredResult=nil
+                end
                 for i, row in ipairs(rows) do
                     local record = history[i]
-                    row.record = record
+                    row.record, row.spot = record, nil
                     if record then
                         local entry = record.entry
                         row.spotName = record.spotID
                         for _, candidate in ipairs(spots) do
-                            if candidate.id == record.spotID then row.spotName = candidate.name; break end
+                            if candidate.id == record.spotID then
+                                row.spotName = candidate.name
+                                if candidate.map then row.spot=candidate end
+                                break
+                            end
                         end
-                        local total = (entry.coinsCopper or 0) + (entry.vendorCopper or 0) + (entry.auctionNetCopper or 0)
-                        local seconds = entry.seconds or 0
-                        local perHour = seconds > 0 and total * 3600 / seconds / 10000 or 0
-                        local dateText = entry.capturedAt and date("%d/%m %H:%M", entry.capturedAt) or "Fecha n/d"
-                        row.text:SetText(("|cffffd15c%s|r · %s\n%s · %d:%02d · %.2f oro/h · %d muertes"):format(
+                        local summary = addon.session.recap(entry)
+                        local seconds = math.floor(summary.seconds or 0)
+                        local pace = summary.goldPerHour and ("%.2f oro/h%s"):format(summary.goldPerHour,
+                            summary.preliminary and " (preliminar)" or "") or "sin oro/h"
+                        local dateText = entry.capturedAt and type(date)=="function" and date("%d/%m %H:%M", entry.capturedAt) or "Fecha n/d"
+                        row.text:SetText(("|cffffd15c%s|r · %s\n%s · %d:%02d · %s · %d muertes"):format(
                             dateText, row.spotName, entry.level and ("Nv. " .. entry.level) or "Nv. n/d",
-                            math.floor(seconds / 60), seconds % 60, perHour, entry.deaths or 0))
+                            math.floor(seconds / 60), seconds % 60, pace, entry.deaths or 0))
                     end
                     row:SetShown(record ~= nil)
                 end
-                showLoot(rows[1])
+                showLoot(rows[selectedIndex])
             end)
             journal:SetScript("OnShow", renderJournal)
             journal:Hide()
         end
         if top then top:Hide() end
+        -- Fit the whole receipt when opened in a smaller game window.
+        local scale = math.min(1, (UIParent:GetWidth() - 16) / 550, (UIParent:GetHeight() - 16) / 566)
+        if scale > 0 then journal:SetScale(scale) end
         if journal:IsShown() then renderJournal() else journal:Show() end
     end
 

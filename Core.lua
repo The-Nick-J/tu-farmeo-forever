@@ -364,6 +364,7 @@ end
 local function refreshTimer(force)
     local total, elapsed, paused, pauseReason = session.live()
     local saved = false
+    local result
     local spot = spots[selected]
     local targetID, calibrationWarning = session.measurement()
     local pending = not total and measurementRoute and measurementRoute.spotID == spot.id and measurementRoute
@@ -374,13 +375,13 @@ local function refreshTimer(force)
         setTextIfChanged(zoneLabel, ("%s · %s"):format(spot.zone, catalog.levelText(spot)))
     end
     if not total and not pending then
-        local entries = db.sessions[spot.id]
-        local entry = entries and entries[#entries]
-        if entry and entry.capture == "loot" then
-            elapsed, saved = entry.seconds, true
-            total = { coins = entry.coinsCopper, vendor = entry.vendorCopper, auction = entry.auctionNetCopper,
-                missing = entry.unvaluedQuantity, quantity = entry.lootQuantity,
-                available = entry.captureAvailable, skipped = entry.skipped, best = entry.bestRewardCopper, loot = entry.loot }
+        local entry = session.latestLoot(db.sessions, spot.id, playerCharacter())
+        if entry then
+            result = session.recap(entry)
+            elapsed, saved = result.seconds, true
+            total = { coins=result.coins or 0, vendor=result.vendor or 0, auction=result.auction or 0,
+                missing=result.missing, quantity=entry.lootQuantity or 0,
+                available=entry.captureAvailable, skipped=result.skipped, best=entry.bestRewardCopper }
         end
     end
     local seconds = math.floor(elapsed or 0)
@@ -410,14 +411,22 @@ local function refreshTimer(force)
         state = "Guardada · Mejor recogida " .. coinText(total.best, 12, true) .. (partial and " · Parcial" or "")
     end
     local goalText, progress
-    if db.goalGoldCopper then
+    if saved then
+        local g=result.goal
+        if g then
+            if g.kind=="gold" then
+                goalText=("Meta · %.1f / %.1f oro estimado"):format(g.count/10000,g.target/10000)
+            else
+                local name=type(g.name)=="string" and g.name or addon.materials.name(g.itemID) or ("Objeto "..g.itemID)
+                goalText=("Meta · %d / %d %s"):format(g.count,g.target,name)
+            end
+            progress=g.count/g.target
+        end
+    elseif db.goalGoldCopper then
         goalText = ("Meta · %.1f / %.1f oro estimado"):format(copper / 10000, db.goalGoldCopper / 10000)
         if db.goalGoldCopper > 0 then progress = copper / db.goalGoldCopper end
     elseif db.goalItemID then
         local count = total and total.lootByID and total.lootByID[db.goalItemID] or 0
-        if saved and total and total.loot then
-            for _, item in pairs(total.loot) do if item.itemID == db.goalItemID then count = count + (item.quantity or 0) end end
-        end
         goalText = ("Meta · %d / %d %s"):format(count, db.goalItemCount or 0, db.goalItemName or "")
         if (db.goalItemCount or 0) > 0 then progress = count / db.goalItemCount end
     end
@@ -598,7 +607,8 @@ local function buildHUD()
 
     startButton = hudButton(hud, "Iniciar", 88, 16, 46, true, function()
         clearReward()
-        if session.running() then session.stop() else
+        local result
+        if session.running() then result = session.stop() else
             local _, class = UnitClass("player")
             local spot = spots[selected]
             local target = measurementRoute and measurementRoute.spotID == spot.id and measurementRoute
@@ -623,6 +633,7 @@ local function buildHUD()
         end
         detailsOpen = false
         refresh()
+        if result and showJournal then showJournal({spotID=spots[selected].id,entry=result}) end
     end)
     pauseButton = hudButton(hud, "Pausar", 88, 112, 46, false, function()
         local _, _, _, reason = session.live()

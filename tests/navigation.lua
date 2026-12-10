@@ -471,3 +471,40 @@ assert(links[1].endPoint[3]>canvas.width and links[1].endPoint[4]>0)
 assert(TuFarmeoForeverDB.selected=="Sectores")
 addon.materials.rank=oldRank
 io.write("OK: tramo de nodos en mapa base/OpenMap, ocultamiento, proyección incompleta y reutilización\n")
+
+-- The history map is a preview, not a route/session change.
+OpenMapAPI = nil
+hasCanvas = true
+map:Hide()
+map.mapID = 20
+assert(start:GetText() == "Iniciar")
+click(start)
+assert(addon.session.running())
+local activeTotals = addon.session.live()
+TuFarmeoForeverDB.sessions["Otra ruta"] = {
+    {character="test-character", capture="loot", capturedAt=100, seconds=360, coinsCopper=10000},
+}
+TuFarmeoForeverDB.sessions["Eliminada"] = {
+    {character="test-character", capture="loot", capturedAt=90, seconds=360, coinsCopper=10000},
+}
+UIParent:SetSize(430, 360)
+SlashCmdList.TUFARMEOFOREVER("historial")
+local historyPanel = assert(TuFarmeoForeverJournal)
+local historyMap = assert(child(historyPanel, "Button", "Ver en el mapa"))
+assert(historyPanel:IsVisible() and historyMap:IsVisible())
+closeTo(historyPanel.scale, (360 - 16) / 566)
+local missingRouteRow
+for _, row in ipairs(historyPanel.children) do
+    if row.record and row.record.spotID == "Eliminada" then missingRouteRow = row end
+end
+click(assert(missingRouteRow))
+assert(not historyMap:IsVisible())
+UIParent:SetSize(1000, 800)
+SlashCmdList.TUFARMEOFOREVER("historial")
+assert(historyPanel.scale == 1 and historyMap:IsVisible())
+click(historyMap)
+tick()
+assert(not historyPanel:IsShown() and map:IsShown())
+assert(banner("Farmeo en el mapa · Otra ruta"):IsVisible())
+assert(TuFarmeoForeverDB.selected == "Sectores" and addon.session.live() == activeTotals)
+io.write("OK: historial apto para ventana pequeña y mapa sin cambiar el farmeo activo\n")

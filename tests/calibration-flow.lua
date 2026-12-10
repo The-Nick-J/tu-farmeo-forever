@@ -127,6 +127,22 @@ click(assert(button("Detener")))
 assert(label(reloadedHUD, "10 / 28 Paño de seda"))
 local a=assert(TuFarmeoForeverDB.sessions["needles-harpias"][1])
 assert(a.measurementID and not a.nonSolo and not a.unverifiedGroup and a.seconds==300 and a.pausedSeconds==90 and a.lootQuantity==10)
+local journal=assert(TuFarmeoForeverJournal)
+assert(label(journal,"Meta guardada: 10 / 28 Paño de seda"))
+assert(label(journal,"Monedas recogidas") and label(journal,"AH potencial (neta)"))
+assert(label(journal,"5:00 activos") and not label(journal,"(preliminar)"))
+local records=TuFarmeoForeverDB.sessions["needles-harpias"]
+records[#records+1]={capture="loot",character="alt",seconds=999,lootQuantity=50,loot={}}
+SlashCmdList.TUFARMEOFOREVER("meta oro 40")
+assert(table.remove(messages):find("meta fijada",1,true))
+assert(label(reloadedHUD,"10 / 28 Paño de seda") and not label(reloadedHUD,"40.0 oro"))
+SlashCmdList.TUFARMEOFOREVER("historial")
+assert(label(journal,"Meta guardada: 10 / 28 Paño de seda"))
+assert(addon.session.latestLoot(TuFarmeoForeverDB.sessions,"needles-harpias","alt")==records[#records])
+assert(not addon.session.latestLoot(TuFarmeoForeverDB.sessions,"needles-harpias",nil))
+records[#records]=nil
+TuFarmeoForeverDB.goalGoldCopper=nil
+TuFarmeoForeverDB.goalItemID,TuFarmeoForeverDB.goalItemName,TuFarmeoForeverDB.goalItemCount=4306,"Paño de seda",28
 ui=openSilk()
 assert(not label(ui,"sesiones propias"))
 measure(ui); click(assert(button("Iniciar")))
