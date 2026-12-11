@@ -501,7 +501,7 @@ function navigation.setup(spots, ui, actions)
         preferredResult = type(result)=="table" and result.entry and result or nil
         if menu then menu:Hide() end
         if not journal then
-            journal = panel(UIParent, 550, 566, "TuFarmeoForeverJournal")
+            journal = panel(UIParent, 550, 602, "TuFarmeoForeverJournal")
             journal:SetBackdropColor(.045, .055, .073, .98)
             journal:SetBackdropBorderColor(.29, .34, .43)
             journal:SetPoint("CENTER"); journal:SetFrameStrata("DIALOG"); journal:EnableMouse(true)
@@ -512,7 +512,7 @@ function navigation.setup(spots, ui, actions)
             close:SetPoint("TOPRIGHT", -4, -4)
             local bg = journal:CreateTexture(nil,"BACKGROUND",nil,1)
             bg:SetPoint("TOPLEFT",12,-306)
-            bg:SetSize(526,220)
+            bg:SetSize(526,244)
             bg:SetColorTexture(.078,.105,.15,1)
             local detailTitle = label(journal, "GameFontNormalLarge", 24, -316, 505)
             detailTitle:SetMaxLines(1)
@@ -533,7 +533,15 @@ function navigation.setup(spots, ui, actions)
             local detail = label(journal, "GameFontHighlightSmall", 24, -436, 500)
             detail:SetMaxLines(5)
             detail:SetSpacing(3)
-            local selectedRow, selectedSpot
+            local calibration = label(journal, "GameFontHighlightSmall", 24, -528, 500)
+            calibration:SetMaxLines(1)
+            local selectedRow, selectedSpot, selectedMaterial
+            local backButton = button(journal,"Volver a Materiales",164,158,16,function()
+                if selectedMaterial and selectedRow and actions.materials then
+                    journal:Hide()
+                    actions.materials(tostring(selectedMaterial), selectedRow.record.spotID)
+                end
+            end)
             local mapButton = button(journal,"Ver en el mapa",126,24,16,function()
                 if selectedSpot and actions.map then
                     journal:Hide()
@@ -546,6 +554,17 @@ function navigation.setup(spots, ui, actions)
                 if selectedRow then selectedRow:LockHighlight() end
                 local record = row and row.record
                 selectedSpot = row and row.spot
+                local materialID = record and record.entry.materialID
+                selectedMaterial = materialID and addon.materials.name(materialID) and materialID or nil
+                backButton:SetShown(selectedMaterial ~= nil and actions.materials ~= nil)
+                calibration:SetShown(selectedMaterial ~= nil)
+                if selectedMaterial then
+                    local status, counted = addon.materials.calibrationReceipt(record.entry.calibration)
+                    calibration:SetText(status)
+                    if counted then calibration:SetTextColor(.45,.86,.72)
+                    elseif counted == false then calibration:SetTextColor(1,.72,.46)
+                    else calibration:SetTextColor(.68,.74,.83) end
+                end
                 mapButton:SetShown(selectedSpot ~= nil and actions.map ~= nil)
                 if not record then
                     detailTitle:SetText("Resultado de la sesión")
@@ -641,7 +660,7 @@ function navigation.setup(spots, ui, actions)
         end
         if top then top:Hide() end
         -- Fit the whole receipt when opened in a smaller game window.
-        local scale = math.min(1, (UIParent:GetWidth() - 16) / 550, (UIParent:GetHeight() - 16) / 566)
+        local scale = math.min(1, (UIParent:GetWidth() - 16) / 550, (UIParent:GetHeight() - 16) / 602)
         if scale > 0 then journal:SetScale(scale) end
         if journal:IsShown() then renderJournal() else journal:Show() end
     end

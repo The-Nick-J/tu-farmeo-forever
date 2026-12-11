@@ -49,32 +49,77 @@ local function expectedDrops(profile, itemID)
     end
 end
 
-local function personal(entries, itemID, context, scopeMap, gatherTier)
-    if not context.character or not positive(context.level) or not positive(context.now) then return end
-    local count, seconds, quantity, seen = 0, 0, 0, {}
-    for _, entry in ipairs(entries or {}) do
-        local age = number(entry.capturedAt) and context.now - entry.capturedAt
-        if type(age) == "number" and age >= 0 and age <= 30 * 86400 and entry.capture == "loot"
-            and entry.character == context.character and entry.level == context.level
-            and (not scopeMap or entry.scopeMap == scopeMap and entry.materialID == itemID)
-            and (not gatherTier or entry.gatherTier == gatherTier) and entry.nonSolo ~= true
-            and entry.inconsistentTier ~= true and entry.unverifiedGroup ~= true
-            and (type(entry.measurementID) ~= "string" or not seen[entry.measurementID])
-            and (not entry.class or entry.class == context.class)
-            and positive(entry.seconds) and entry.seconds >= 300 and entry.captureAvailable == true
-            and (entry.skipped or 0) == 0 and type(entry.loot) == "table" then
-            if type(entry.measurementID) == "string" then seen[entry.measurementID] = true end
-            local units = 0 -- Complete zero-loot samples must count in the denominator.
-            for _, item in pairs(entry.loot) do
-                if item.itemID == itemID and positive(item.quantity) then units = units + item.quantity end
-            end
-            seconds, quantity, count = seconds + entry.seconds, quantity + units, count + 1
-        end
-    end
-    if count >= 2 and seconds >= 900 then return quantity * 3600 / seconds, count, seconds end
-    return nil, count, seconds
+local minSessions, minTotal, minRun = 2, 900, 300
+
+local function exclusion(entry, itemID, context, scopeMap, gatherTier, seen)
+    local age = number(entry.capturedAt) and context.now - entry.capturedAt
+    if type(age) ~= "number" or age < 0 or age > 30 * 86400 then return "date" end
+    if entry.character ~= context.character or entry.level ~= context.level
+        or entry.class and entry.class ~= context.class then return "character" end
+    if scopeMap and (entry.scopeMap ~= scopeMap or entry.materialID ~= itemID) then return "route" end
+    if gatherTier and entry.gatherTier ~= gatherTier or entry.inconsistentTier == true then return "skill" end
+    if entry.nonSolo == true then return "group" end
+    if entry.unverifiedGroup == true then return "groupUnknown" end
+    if not positive(entry.seconds) or entry.seconds < minRun then return "short" end
+    if entry.capture ~= "loot" or entry.captureAvailable ~= true or (entry.skipped or 0) ~= 0
+        or type(entry.loot) ~= "table" then return "capture" end
+    if type(entry.measurementID) == "string" and seen[entry.measurementID] then return "duplicate" end
 end
 
+-- One eligibility path for both the route estimate and a saved run's receipt.
+function materials.calibration(entries, itemID, context, scopeMap, gatherTier, inspect)
+    local result = {count=0, seconds=0, total=0, reason=inspect and "context" or nil}
+    if not context.character or not positive(context.level) or not positive(context.now) then return result end
+    result.available = true
+    local seen = {}
+    for _, entry in ipairs(entries or {}) do
+        if type(entry) == "table" then
+            local reason = exclusion(entry, itemID, context, scopeMap, gatherTier, seen)
+            if entry == inspect then
+                result.included, result.reason = reason == nil, reason
+            end
+            if not reason then
+                if type(entry.measurementID) == "string" then seen[entry.measurementID] = true end
+                -- A run with zero units still contributes all its active time.
+                for _, item in pairs(entry.loot) do
+                    if type(item) == "table" and item.itemID == itemID and positive(item.quantity) then
+                        result.total = result.total + item.quantity
+                    end
+                end
+                result.seconds, result.count = result.seconds + entry.seconds, result.count + 1
+            end
+        end
+    end
+    if result.count >= minSessions and result.seconds >= minTotal then
+        result.rate = result.total * 3600 / result.seconds
+    end
+    return result
+end
+
+local function clockText(seconds)
+    return ("%d:%02d"):format(math.floor(seconds / 60), math.floor(seconds % 60))
+end
+function materials.calibrationProgress(count, seconds, ready)
+    if ready then return ("%d sesiones propias · %s activos"):format(count, clockText(seconds)) end
+    return ("%d/%d sesiones · %s/%s activos"):format(math.min(minSessions, count), minSessions,
+        clockText(math.min(minTotal, seconds)), clockText(minTotal))
+end
+
+local reasonText = {
+    date="Fecha de la sesión no verificable", character="No coincide el personaje o nivel",
+    route="La ruta medida no coincide", skill="Cambió el tramo de habilidad",
+    group="Recorrido en grupo", groupUnknown="No pude comprobar que jugaras en solitario",
+    short="Necesita al menos 5 min activos", capture="Registro de botín incompleto",
+    duplicate="Esa medición ya estaba registrada", context="No pude verificar esta medición",
+}
+function materials.calibrationReceipt(run)
+    if type(run) ~= "table" then return "Tu ritmo · sin confirmación para este registro" end
+    if run.included then
+        if run.rate ~= nil then return ("Tu ritmo · contó · %.1f u/h medidos"):format(run.rate), true end
+        return "Tu ritmo · contó · " .. materials.calibrationProgress(run.count, run.seconds), true
+    end
+    return "Tu ritmo · no contó: " .. (reasonText[run.reason] or reasonText.context), false
+end
 -- Relative combat throughput, not a prediction of actual kills. Uses the
 -- existing ranking curve; the pace is an explicitly assumed max, not game data.
 local function combatPace(reference, margin)
@@ -277,8 +322,9 @@ function materials.rank(spots, itemID, context)
             local tier = scope and materials.accessibleTier(scope, gatherSkill)
             local rate, count, seconds
             if not scope or tier then
-                rate,count,seconds = personal((context.sessions or {})[spot.id], itemID, context,
+                local state = materials.calibration((context.sessions or {})[spot.id], itemID, context,
                     spot.map, tier and tier[1])
+                if state.available then rate,count,seconds = state.rate,state.count,state.seconds end
             end
             local row = {spot = spot, count = count, seconds = seconds, units = rate, chance = chance,
                 itemID = itemID, gatherTier = tier and tier[1], gathering = scope,

@@ -492,7 +492,7 @@ SlashCmdList.TUFARMEOFOREVER("historial")
 local historyPanel = assert(TuFarmeoForeverJournal)
 local historyMap = assert(child(historyPanel, "Button", "Ver en el mapa"))
 assert(historyPanel:IsVisible() and historyMap:IsVisible())
-closeTo(historyPanel.scale, (360 - 16) / 566)
+closeTo(historyPanel.scale, (360 - 16) / 602)
 local missingRouteRow
 for _, row in ipairs(historyPanel.children) do
     if row.record and row.record.spotID == "Eliminada" then missingRouteRow = row end

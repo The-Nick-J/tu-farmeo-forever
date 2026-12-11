@@ -68,6 +68,18 @@ e[1].measurementID, e[2].measurementID = "test:same", "test:same"
 e[3].inconsistentTier, e[4].unverifiedGroup = true, true
 local calibration = m.rank({easy},4306,context)
 assert(calibration[1].basis == "combat" and calibration[1].count==1)
+local function inspect(run, scope, tier)
+    return m.calibration(e,4306,context,scope,tier,run)
+end
+assert(inspect(e[2]).reason=="duplicate" and inspect(e[3]).reason=="skill" and inspect(e[4]).reason=="groupUnknown")
+local incomplete=session(900); incomplete.skipped=1; e[#e+1]=incomplete
+assert(inspect(incomplete).reason=="capture")
+local moved=session(900); moved.scopeMap,moved.materialID,moved.gatherTier=1434,4306,25; e[#e+1]=moved
+assert(inspect(moved,1434,50).reason=="skill" and inspect(moved,1111,25).reason=="route")
+local other=session(900); other.character="alt"; e[#e+1]=other
+assert(inspect(other).reason=="character")
+assert(inspect(e[1]).included)
+assert(m.calibrationProgress(2,899)=="2/2 sesiones · 14:59/15:00 activos")
 context.sessions=nil
 
 -- Reference gathering math: no data or a restricted skill must not show numbers.

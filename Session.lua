@@ -539,7 +539,13 @@ end
 
 local function archive(spotID, entry)
     history[spotID] = history[spotID] or {}
-    table.insert(history[spotID], entry)
+    local list = history[spotID]
+    table.insert(list, entry)
+    if entry.materialID and addon.materials then
+        entry.calibration = addon.materials.calibration(list, entry.materialID, {
+            character=entry.character, level=entry.level, class=entry.class, now=entry.capturedAt,
+        }, entry.scopeMap, entry.gatherTier, entry)
+    end
     session.revision = session.revision + 1
 end
 

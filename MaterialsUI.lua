@@ -77,7 +77,7 @@ local sources = {
     nodes = "Nodos conocidos; falta medir el ritmo",
     skinning = "Desuello observado; mide tu ritmo",
 }
-local pageSize, panelHeight = 6, 510
+local pageSize, panelHeight = 6, 569
 local function minutesText(n)
     if n >= 6000 then return "más de 99 h" end
     if n >= 60 then return ("%d h %02d min"):format(math.floor(n/60), n%60) end
@@ -97,7 +97,7 @@ function ui.setup(spots, widgets, actions)
     local frame, search, refresh, select = nil, nil, nil, 4306
     local page, elapsed, poll, revision, sessionRevision, nodeMode, group = 1, 0, 0, nil, nil, nil, nil
     local matches, amounts, indexByItem = {}, {}, {}
-    local useBags = false
+    local useBags, returnSpot, returnItem = false, nil, nil
     for _, item in ipairs(materials.catalog) do indexByItem[item[1]] = normalize(table.concat(item, " ")) end
     local rows, cards = {}, {}
 
@@ -136,7 +136,7 @@ function ui.setup(spots, widgets, actions)
         field(frame, "GameFontHighlightLarge", 18, 15, 400):SetText("Materiales")
         field(frame, "GameFontHighlightSmall", 18, 38, 620, mute):SetText("Elige qué necesitas · Compara rutas según tu nivel")
         shade(frame, 18, 58, 668, 1, .16, .20, .27)
-        shade(frame, 281, 73, 1, 367, .16, .20, .27)
+        shade(frame, 281, 73, 1, 430, .16, .20, .27)
 
         search = CreateFrame("EditBox", "TuFarmeoForeverMaterialsSearch", frame, "InputBoxTemplate")
         search:SetPoint("TOPLEFT", 22, -74)
@@ -153,7 +153,7 @@ function ui.setup(spots, widgets, actions)
             select, page = matches[current][1], math.ceil(current / pageSize)
             refresh()
         end))
-        local clearButton = button(frame, "×", 33, 230, 409, function()
+        local clearButton = button(frame, "×", 33, 230, 468, function()
             search:SetText("")
             search:SetFocus()
         end)
@@ -164,7 +164,7 @@ function ui.setup(spots, widgets, actions)
             {"Mena", "Minería", 114, 44}, {"Hierbas", "Herboristería", 161, 54}, {"Cuero", "Desuello", 218, 49}}
         for i, option in ipairs(filterSpec) do
             local caption, key = option[1], option[2]
-            filters[i] = button(frame, caption, option[4], option[3], 375, function()
+            filters[i] = button(frame, caption, option[4], option[3], 434, function()
                 group, page = key or nil, 1
                 refresh()
             end)
@@ -172,8 +172,8 @@ function ui.setup(spots, widgets, actions)
         end
         local pager = field(frame, "GameFontHighlightSmall", 103, 414, 108, mute)
         pager:SetJustifyH("CENTER")
-        local previous = button(frame, "Anterior", 76, 18, 84, function() page = math.max(1, page - 1); refresh() end)
-        local following = button(frame, "Siguiente", 76, 190, 84, function() page = page + 1; refresh() end)
+        local previous = button(frame, "Anterior", 76, 18, 143, function() page = math.max(1, page - 1); refresh() end)
+        local following = button(frame, "Siguiente", 76, 190, 143, function() page = page + 1; refresh() end)
 
         for i = 1, pageSize do
             local row = CreateFrame("Button", nil, frame)
@@ -227,7 +227,7 @@ function ui.setup(spots, widgets, actions)
         local descriptors = {{"Solo nodos", false, 435, 85}, {"A pie", "foot", 524, 60}, {"Montura", "mounted", 588, 76}}
         for i, descriptor in ipairs(descriptors) do
             local value = descriptor[2] or nil
-            local choice = button(frame, descriptor[1], descriptor[4], descriptor[3], 476, function()
+            local choice = button(frame, descriptor[1], descriptor[4], descriptor[3], 535, function()
                 nodeMode = value
                 refresh()
             end)
@@ -240,13 +240,17 @@ function ui.setup(spots, widgets, actions)
         local usePlan
         for i = 1, 3 do
             local card = CreateFrame("Button", nil, frame)
-            card:SetSize(388, 86); card:SetPoint("TOPLEFT", 297, -178 - (i - 1) * 91)
-            shade(card, 0, 0, 388, 86, .078, .105, .15)
+            card:SetSize(388, 104); card:SetPoint("TOPLEFT", 297, -178 - (i - 1) * 109)
+            shade(card, 0, 0, 388, 104, .078, .105, .15)
+            card.accent = shade(card, 0, 0, 3, 104, .45, .86, .72)
+            card.accent:SetDrawLayer("ARTWORK")
+            card.accent:Hide()
             card:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-            card.title = field(card, "GameFontHighlight", 10, 8, 368)
-            card.metrics = field(card, "GameFontHighlight", 10, 30, 365, mint)
-            card.meta = field(card, "GameFontHighlightSmall", 10, 49, 368, mute)
-            card.plan = field(card, "GameFontHighlightSmall", 10, 68, 163, gold)
+            card.title = field(card, "GameFontHighlight", 10, 7, 368)
+            card.metrics = field(card, "GameFontHighlight", 10, 26, 365, mint)
+            card.meta = field(card, "GameFontHighlightSmall", 10, 43, 368, mute)
+            card.rhythm = field(card, "GameFontHighlightSmall", 10, 60, 368, gold)
+            card.plan = field(card, "GameFontHighlightSmall", 10, 85, 163, gold)
             card.plan:SetMaxLines(1)
             card.measure = button(card, "Medir", 62, 172, 4, function()
                 if card.route and actions.measure and actions.measure(card.route) then frame:Hide() end
@@ -277,13 +281,8 @@ function ui.setup(spots, widgets, actions)
                     GameTooltip:AddLine("Esta fuente no desglosa cuántos cadáveres dieron el material.", .78, .86, .93, true)
                 end
                 if row.kills then GameTooltip:AddLine(("Ritmo modelado: %.0f bajas/h"):format(row.kills), .78, .86, .93) end
-                if row.count and row.count > 0 then
-                    if row.basis == "personal" then
-                        GameTooltip:AddLine(("Tu muestra: %d sesiones · %.0f min activos"):format(row.count, row.seconds/60), .57, .8, .73)
-                    else
-                        GameTooltip:AddLine(("Calibración: %d/2 sesiones · %.0f/15 min activos. Cada sesión debe durar al menos 5 min."):format(
-                            math.min(2,row.count), math.min(15,row.seconds/60)), .57, .8, .73, true)
-                    end
+                if row.count then
+                    GameTooltip:AddLine("Tu ritmo usa sesiones compatibles de los últimos 30 días; mide al menos 5 min activos por sesión.", .57, .8, .73, true)
                 end
                 if row.mixLow then
                     GameTooltip:AddLine(("Mezcla observada de enemigos: ~%.0f–%.0f u/h a ese ritmo."):format(row.mixLow,row.mixHigh),
@@ -312,10 +311,10 @@ function ui.setup(spots, widgets, actions)
             end))
             cards[i] = card
         end
-        local footer = field(frame, "GameFontHighlightSmall", 297, 456, 390, mute)
+        local footer = field(frame, "GameFontHighlightSmall", 297, 511, 390, mute)
         footer:SetMaxLines(2)
         footer:SetText("Clic en una ruta: mapa · AH neta con 5 % de comisión asumida.")
-        local marketHint = field(frame, "GameFontHighlightSmall", 18, 491, 672, mute)
+        local marketHint = field(frame, "GameFontHighlightSmall", 18, 548, 672, mute)
         marketHint:SetText("Precios de Auctionator · Escanea desde la casa de subastas para actualizarlos.")
 
         local activeItem, activeQuote, changingQuantity, cachedContext
@@ -347,7 +346,7 @@ function ui.setup(spots, widgets, actions)
         local function readBags()
             knownCount = useBags and activeItem and bagsOnly(activeItem[1]) or nil
         end
-        local bags = button(frame, "Contar bolsas", 102, 18, 22, function()
+        local bags = button(frame, "Contar bolsas", 102, 18, 81, function()
             useBags = not useBags
             readBags()
             updatePlan()
@@ -532,16 +531,40 @@ function ui.setup(spots, widgets, actions)
                 for _, option in ipairs(modes) do option.widget:Hide() end
                 explanation:SetText("Prueba el nombre en español, inglés o el ID del objeto.")
             end
-            for i, card in ipairs(cards) do
+            local focused
+            if returnSpot and selectedItem and returnItem == selectedItem[1] then
+                for _, list in ipairs({ranked,leads}) do
+                    for _, row in ipairs(list) do
+                        if row.spot.id == returnSpot then focused = row; break end
+                    end
+                    if focused then break end
+                end
+                if not focused then explanation:SetText("La ruta anterior no está disponible con tu nivel o profesión actual.") end
+            end
+            local visibleRoutes = {}
+            for i = 1, #cards do
                 local row = ranked[i] or leads[i - #ranked]
+                visibleRoutes[i] = row
+                if row == focused and row then focused = nil end
+            end
+            if focused then visibleRoutes[#cards] = focused end
+            for i, card in ipairs(cards) do
+                local row = visibleRoutes[i]
                 card.route = row
                 card:SetShown(row ~= nil)
                 if row then
                     card.measure:SetShown(actions.measure ~= nil and not row.blocked and (not row.gathering or row.gatherTier ~= nil))
-                    card.title:SetText((ranked[i] and ("#%d · "):format(i) or "Ruta · ") .. row.spot.name)
+                    local isReturn = returnItem == row.itemID and returnSpot == row.spot.id
+                    card.accent:SetShown(isReturn)
+                    card.title:SetText((isReturn and "Tu ruta · " or ranked[i] == row and ("#%d · "):format(i)
+                        or "Ruta · ") .. row.spot.name)
+                    card.rhythm:SetText(row.count ~= nil and
+                        ("Tu ritmo · " .. materials.calibrationProgress(row.count, row.seconds, row.basis == "personal")) or
+                        (card.measure:IsShown() and "Tu ritmo · Datos del personaje no disponibles" or ""))
+                    tint(card.rhythm, row.basis == "personal" and mint or gold)
                     local levelText = row.spot.zone
                     if row.mobLevel then levelText = levelText .. (" · Nv. %d"):format(row.mobLevel) end
-                    local evidence = row.basis == "personal" and ("%d sesiones propias"):format(row.count)
+                    local evidence = row.basis == "personal" and "Medición propia"
                         or row.skinChance and ("%.0f %% · %d desollados"):format(row.skinChance * 100, row.skinSample)
                         or row.hits and row.chance and ("%.0f %% obs. · %d hallazgos"):format(row.chance * 100, row.hits)
                         or row.chance and ("%.0f %% obs. · %d bajas"):format(row.chance * 100, row.sample)
@@ -556,9 +579,6 @@ function ui.setup(spots, widgets, actions)
                     end
                     if row.gathering and not row.gatherTier and not row.blocked then
                         evidence = evidence .. " · habilidad no confirmada"
-                    end
-                    if row.basis ~= "personal" and row.count and row.count > 0 then
-                        levelText = ("Calibración · %d/2 sesiones"):format(math.min(2,row.count))
                     end
                     if row.basis == "nodeScenario" then
                         if row.gathering.nodeLabel then
@@ -577,7 +597,7 @@ function ui.setup(spots, widgets, actions)
             updateQuotes(force == true)
         end)
         search:SetScript("OnTextChanged", guard("Buscar material", function()
-            if not skipSearchChange then page = 1; refresh() end
+            if not skipSearchChange then page, returnSpot, returnItem = 1, nil, nil; refresh() end
         end))
         frame:SetScript("OnUpdate", guard("Cotizaciones de materiales", function(_, delta)
             elapsed, poll = elapsed + delta, poll + delta
@@ -596,7 +616,8 @@ function ui.setup(spots, widgets, actions)
                 updateQuotes(false)
             end
         end))
-        return function(query)
+        return function(query, preferredSpot)
+            returnSpot, returnItem = preferredSpot, preferredSpot and tonumber(query) or nil
             if query and query ~= "" then
                 group, page, skipSearchChange = nil, 1, true
                 search:SetText(query)
@@ -608,11 +629,11 @@ function ui.setup(spots, widgets, actions)
     end
 
     local openQuery
-    return function(query)
+    return function(query, preferredSpot)
         if not frame then openQuery = build() end
         local scale = math.min(1, (UIParent:GetWidth()-16)/704, (UIParent:GetHeight()-16)/panelHeight)
         if scale > 0 then frame:SetScale(scale) end
-        openQuery(query)
+        openQuery(query, preferredSpot)
         frame:Show()
     end
 end
