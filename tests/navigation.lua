@@ -508,3 +508,63 @@ assert(not historyPanel:IsShown() and map:IsShown())
 assert(banner("Farmeo en el mapa · Otra ruta"):IsVisible())
 assert(TuFarmeoForeverDB.selected == "Sectores" and addon.session.live() == activeTotals)
 io.write("OK: historial apto para ventana pequeña y mapa sin cambiar el farmeo activo\n")
+
+-- Search and explicit row actions through the same controls the player uses.
+local rowLevels = _G.TuFarmeoForeverCombatLevels
+rowLevels.Sectores = {areas={{name="Ladera cálida",min=20,max=25},{name="Ladera fría",min=25,max=31}}}
+UIParent:SetSize(430,360)
+SlashCmdList.TUFARMEOFOREVER("top FRIA zona 20")
+local top = assert(TuFarmeoForeverTop)
+assert(top:IsShown())
+closeTo(top.scale,(360-16)/583)
+local searchBox = assert(TuFarmeoForeverTopSearch)
+local function oneTopRow(id, area)
+    local match
+    for _, f in ipairs(top.children) do
+        if type(f.entry)=="table" then
+            assert(not match and f:IsVisible())
+            assert(f.entry.spot.id==id and f.entry.areaIndex==area)
+            match=f
+        end
+    end
+    return assert(match)
+end
+local selectedRow = oneTopRow("Sectores",2)
+assert(selectedRow.title:GetText():find("Ladera fría",1,true))
+local beforeSearch, beforeMessages = addon.market.estimate, #messages
+addon.market.estimate = function() error("Typing should not recalculate market estimates") end
+searchBox:SetText("otra prueba")
+selectedRow = oneTopRow("Otra ruta")
+assert(#messages == beforeMessages)
+addon.market.estimate = beforeSearch
+advanceClock(16)
+click(selectedRow.hudButton)
+assert(top:IsVisible() and addon.session.live()==activeTotals and TuFarmeoForeverDB.selected=="Sectores")
+assert(messages[#messages]:find("Detén la sesión antes de cambiar",1,true), table.concat(messages,"\n"))
+searchBox:SetText("inexistente")
+local noMatch
+for _, f in ipairs(top.children) do
+    if f.kind=="FontString" and type(f.text)=="string" and f.text:find("No hay coincidencias",1,true) then noMatch=f end
+    assert(type(f.entry)~="table")
+end
+assert(noMatch and noMatch:IsVisible())
+click(assert(child(top,"Button","Limpiar")))
+assert(searchBox:GetText()=="" and not noMatch:IsVisible())
+
+-- Make sure a searched sector's visible map button uses that exact sector.
+searchBox:SetText("fria")
+selectedRow = oneTopRow("Sectores",2)
+map.mapID=20
+click(selectedRow.mapButton)
+tick()
+assert(not top:IsShown() and map:IsShown() and addon.session.live()==activeTotals)
+closeTo(map.pan[2], .75)
+closeTo(map.pan[3], .55)
+map:Hide()
+SlashCmdList.TUFARMEOFOREVER("top otra")
+assert(searchBox:GetText()=="otra")
+click(start) -- Stop the earlier session; opening the HUD never starts a new one.
+SlashCmdList.TUFARMEOFOREVER("top otra")
+click(oneTopRow("Otra ruta").hudButton)
+assert(not top:IsShown() and hud:IsShown() and not addon.session.running() and TuFarmeoForeverDB.selected=="Otra ruta")
+io.write("OK: búsqueda acentuada, sector, ventana pequeña y botones Mapa/HUD sin iniciar ni cambiar una sesión por accidente\n")

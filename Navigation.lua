@@ -237,6 +237,29 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
     return results, ranked
 end
 
+-- Filter the already ranked results without recalculating AH data while typing.
+function navigation.filterTop(entries, query, ratedOnly)
+    local normalize = addon.catalog.normalize
+    local words, filtered, rated = {}, {}, 0
+    for word in normalize(query):gmatch("%S+") do words[#words+1] = word end
+    for _, entry in ipairs(entries) do
+        local match = entry.total ~= nil or not ratedOnly
+        if match and #words > 0 then
+            local spot = entry.spot
+            local text = normalize(table.concat({spot.name, spot.zone or "", entry.areaName or "",
+                spot.target or "", spot.loot or "", spot.keywords or ""}, " "))
+            for _, word in ipairs(words) do
+                if not text:find(word, 1, true) then match = false; break end
+            end
+        end
+        if match then
+            filtered[#filtered+1] = entry
+            if entry.total ~= nil then rated = rated + 1 end
+        end
+    end
+    return filtered, rated, #words > 0
+end
+
 -- Journal values are snapshots, not live Auctionator quotes.
 local function journalLoot(entry)
     local list = {}
@@ -264,49 +287,63 @@ end
 function navigation.setup(spots, ui, actions)
     local panel, label, button, guard = ui.panel, ui.label, ui.button, ui.guard
     local top, menu, minimapButton, help, journal, renderJournal
+    local topWidth, topHeight, setTopQuery, refreshTop = 554, 583
 
     local function playerLevel()
         return math.max(1, UnitLevel("player") or 1)
     end
 
     local function buildTop()
-        top = panel(UIParent, 480, 492, "TuFarmeoForeverTop")
-        top:SetPoint("CENTER", 0, 38)
+        top = panel(UIParent, topWidth, topHeight, "TuFarmeoForeverTop")
+        top:SetPoint("CENTER")
         top:SetFrameStrata("DIALOG")
+        top:SetBackdropColor(.045,.055,.073,.98)
+        top:SetBackdropBorderColor(.29,.34,.43)
+        top:SetClampedToScreen(true)
         top:EnableMouse(true)
         top:Hide()
         if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = top:GetName() end
 
-        label(top, "GameFontNormalLarge", 18, -16, 330):SetText("Top farmeos")
+        label(top, "GameFontNormalLarge", 18, -16, 450):SetText("Top farmeos")
+        label(top, "GameFontHighlightSmall", 18, -38, 500):SetText("Busca una zona, enemigo o botín y elige dónde farmear.")
         local close = CreateFrame("Button", nil, top, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT", -4, -4)
         close:SetScript("OnClick", function() top:Hide() end)
 
-        label(top, "GameFontHighlight", 18, -57, 46):SetText("Nivel")
+        label(top, "GameFontHighlight", 18, -106, 46):SetText("Nivel")
         local levelBox = CreateFrame("EditBox", nil, top, "InputBoxTemplate")
         levelBox:SetSize(43, 22)
-        levelBox:SetPoint("TOPLEFT", 68, -51)
+        levelBox:SetPoint("TOPLEFT", 68, -101)
         levelBox:SetAutoFocus(false)
         levelBox:SetMaxLetters(2)
         levelBox:SetNumeric(true)
 
-        label(top, "GameFontHighlightSmall", 295, -57, 168):SetText("Izq. mapa · Der. ficha")
-        local source = label(top, "GameFontHighlightSmall", 18, -88, 444)
-        source:SetTextColor(.72, .68, .60)
-        local footer = label(top, "GameFontHighlightSmall", 135, -469, 210)
+        local searchBox = CreateFrame("EditBox", "TuFarmeoForeverTopSearch", top, "InputBoxTemplate")
+        searchBox:SetSize(414, 26)
+        searchBox:SetPoint("TOPLEFT", 23, -63)
+        searchBox:SetAutoFocus(false)
+        searchBox:SetMaxLetters(60)
+        local placeholder = label(top, "GameFontHighlightSmall", 30, -70, 375)
+        placeholder:SetText("Ej.: Colinas, harpías, paño de seda")
+        placeholder:SetTextColor(.62,.69,.80)
+        local source = label(top, "GameFontHighlightSmall", 18, -136, 518)
+        source:SetTextColor(.72,.76,.83)
+        local footer = label(top, "GameFontHighlightSmall", 122, -551, 310)
         footer:SetJustifyH("CENTER")
 
-        local rows, results = {}, {}
-        local level, page, followPlayer, includeProfessions = playerLevel(), 1, true, false
+        local rows, allResults, results = {}, {}, {}
+        local level, page, followPlayer, includeProfessions, ratedOnly = playerLevel(), 1, true, false, false
         local ranked, marketRevision, sessionRevision
         local prev, nextPage
+        local empty = label(top, "GameFontHighlight", 24, -204, 506)
+        empty:SetJustifyH("CENTER")
+        empty:SetMaxLines(3)
         local function render()
             local pages = math.max(1, math.ceil(#results / pageSize))
             page = math.min(page, pages)
             prev:SetEnabled(page > 1)
             nextPage:SetEnabled(page < pages)
-            footer:SetText(#results > 0 and ("%d / %d · %d con oro/h · %d sin datos"):format(
-                page, pages, ranked, #results - ranked) or "")
+            footer:SetText(#results > 0 and ("%d / %d · %d rutas · %d con oro/h"):format(page,pages,#results,ranked) or "")
             for i, row in ipairs(rows) do
                 if row.entry then hover.hide(row) end
                 local rank = (page - 1) * pageSize + i
@@ -315,6 +352,7 @@ function navigation.setup(spots, ui, actions)
                 row:SetShown(entry ~= nil)
                 if entry then
                     row.title:SetText(entry.spot.name .. (entry.areaName and (" · " .. entry.areaName) or ""))
+                    row.mapButton:SetEnabled(finite(entry.spot.map) and entry.spot.map > 0)
                     if entry.total then
                         local enemies = entry.enemies
                         local range = enemies and enemies.min and enemies.max and (enemies.min == enemies.max and tostring(enemies.max)
@@ -342,23 +380,37 @@ function navigation.setup(spots, ui, actions)
             end
         end
 
-        local empty = label(top, "GameFontHighlight", 18, -167, 444)
-        empty:SetJustifyH("CENTER")
+        local clearSearch = button(top, "Limpiar", 82, 454, 493, function()
+            searchBox:SetText("")
+            searchBox:SetFocus()
+        end)
+        local function refilter()
+            local query = searchBox:GetText() or ""
+            local hasTerms
+            results, ranked, hasTerms = navigation.filterTop(allResults, query, ratedOnly)
+            placeholder:SetShown(query == "")
+            clearSearch:SetEnabled(query ~= "")
+            empty:SetText(hasTerms and "No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro."
+                or ratedOnly and "No hay rutas con oro/h.\nDesactiva el filtro para ver las demás."
+                or "No hay farmeos en solitario con estos requisitos.\nPrueba otro nivel o incluye profesiones.")
+            empty:SetShown(#results == 0)
+            render()
+        end
         local function refresh()
             local itemLevel
             if GetAverageItemLevel then local _, equipped = GetAverageItemLevel(); itemLevel = equipped end
             local _, class = UnitClass("player")
             local sessions, character, currentSessionRevision = actions.combatHistory()
-            results, ranked = navigation.rank(spots, _G.TuFarmeoForeverCombatLevels or {}, level, itemLevel, class,
+            allResults = navigation.rank(spots, _G.TuFarmeoForeverCombatLevels or {}, level, itemLevel, class,
                 market.estimate, sessions, character, actions.personalRate, includeProfessions,
                 actions.isCrowded, actions.professionStatus)
             marketRevision, sessionRevision = market.revision, currentSessionRevision
-            source:SetText((market.auctionatorAvailable() and "Estimación con Auctionator neto" or "Estimación con precio de vendedor")
-                .. (includeProfessions and " · rutas con profesión" or " · solo rutas sin profesión"))
-            empty:SetText("No hay farmeos en solitario que cumplan los requisitos.")
-            empty:SetShown(#results == 0)
-            render()
+            source:SetText((market.auctionatorAvailable() and "Auctionator neto" or "Precio de vendedor")
+                .. " · ● Tu dato   ~ Estimación")
+            refilter()
         end
+        refreshTop = refresh
+        setTopQuery = function(query) searchBox:SetText(query) end
 
         local function setLevel(value)
             level = math.max(1, math.min(60, value))
@@ -376,14 +428,14 @@ function navigation.setup(spots, ui, actions)
             end
             levelBox:ClearFocus()
         end
-        button(top, "Aplicar", 70, 123, 418, applyLevel)
-        button(top, "Mi nivel", 80, 199, 418, function()
+        button(top, "Aplicar", 66, 123, 462, applyLevel)
+        button(top, "Mi nivel", 72, 195, 462, function()
             followPlayer = true
             levelBox:ClearFocus()
             setLevel(playerLevel())
         end)
         local professionButton
-        professionButton = button(top, "Prof.: No", 72, 286, 418, function()
+        professionButton = button(top, "Prof.: No", 92, 278, 462, function()
             includeProfessions = not includeProfessions
             professionButton:SetText(includeProfessions and "Prof.: Sí" or "Prof.: No")
             page = 1; refresh()
@@ -393,29 +445,40 @@ function navigation.setup(spots, ui, actions)
             box:SetText(tostring(level))
             box:ClearFocus()
         end)
-        prev = button(top, "Anterior", 92, 18, 11, function() page = page - 1; render() end)
-        nextPage = button(top, "Siguiente", 92, 370, 11, function() page = page + 1; render() end)
+        local ratedButton
+        ratedButton = button(top, "Solo con oro/h: No", 155, 381, 462, function()
+            ratedOnly, page = not ratedOnly, 1
+            ratedButton:SetText(ratedOnly and "Solo con oro/h: Sí" or "Solo con oro/h: No")
+            refilter()
+        end)
+        searchBox:SetScript("OnTextChanged", guard("Buscar en Top", function()
+            page = 1; refilter()
+        end))
+        searchBox:SetScript("OnEnterPressed", function(box) box:ClearFocus() end)
+        searchBox:SetScript("OnEscapePressed", function(box) box:ClearFocus() end)
+        prev = button(top, "Anterior", 92, 18, 14, function() page = page - 1; render() end)
+        nextPage = button(top, "Siguiente", 92, 444, 14, function() page = page + 1; render() end)
 
         for i = 1, pageSize do
             local row = CreateFrame("Button", nil, top)
             row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            row:SetSize(444, 50)
-            row:SetPoint("TOPLEFT", 18, -109 - (i - 1) * 55)
+            row:SetSize(518, 58)
+            row:SetPoint("TOPLEFT", 18, -158 - (i - 1) * 63)
             local background = row:CreateTexture(nil, "BACKGROUND")
             background:SetAllPoints()
-            background:SetColorTexture(.28, .20, .10, i % 2 == 0 and .40 or .24)
+            background:SetColorTexture(.078, .105, .15, i % 2 == 0 and .95 or .75)
             local highlight = row:CreateTexture(nil, "HIGHLIGHT")
             highlight:SetAllPoints()
-            highlight:SetColorTexture(.79, .56, .23, .21)
+            highlight:SetColorTexture(.39, .66, .68, .20)
             row.number = label(row, "GameFontNormal", 7, -13, 24)
-            row.title = label(row, "GameFontHighlight", 33, -5, 293)
+            row.title = label(row, "GameFontHighlight", 33, -7, 343)
             row.title:SetMaxLines(1)
-            row.sub = label(row, "GameFontHighlightSmall", 33, -20, 402)
+            row.sub = label(row, "GameFontHighlightSmall", 33, -24, 333)
             row.sub:SetMaxLines(1)
-            row.sub:SetTextColor(.74, .70, .63)
-            row.combat = label(row, "GameFontHighlightSmall", 33, -34, 402)
+            row.sub:SetTextColor(.71,.76,.83)
+            row.combat = label(row, "GameFontHighlightSmall", 33, -40, 333)
             row.combat:SetMaxLines(1)
-            row.amount = label(row, "GameFontNormal", 329, -7, 106)
+            row.amount = label(row, "GameFontNormal", 371, -7, 136)
             row.amount:SetJustifyH("RIGHT")
             row:SetScript("OnEnter", guard("Detalle de Top farmeos", function()
                 if not row.entry then return end
@@ -423,14 +486,19 @@ function navigation.setup(spots, ui, actions)
                 hover.show(row, row.entry.spot, nil, measured)
             end))
             row:SetScript("OnLeave", function() hover.hide(row) end)
-            row:SetScript("OnClick", guard("Abrir farmeo", function(_, mouseButton)
-                if not row.entry then return end
+            local function mapRoute()
+                if not row.entry or not finite(row.entry.spot.map) or row.entry.spot.map <= 0 then return end
                 top:Hide()
-                if mouseButton == "LeftButton" then
-                    actions.map(row.entry.spot, row.entry.areaIndex)
-                elseif mouseButton == "RightButton" then
-                    actions.select(row.entry.index)
-                end
+                actions.map(row.entry.spot, row.entry.areaIndex)
+            end
+            local function openHUD()
+                if row.entry and actions.select(row.entry.index) ~= false then top:Hide() end
+            end
+            row.mapButton = button(row, "Mapa", 60, 373, 5, mapRoute)
+            row.hudButton = button(row, "Abrir HUD", 70, 437, 5, openHUD)
+            row:SetScript("OnClick", guard("Abrir farmeo", function(_, mouseButton)
+                if mouseButton == "LeftButton" then mapRoute()
+                elseif mouseButton == "RightButton" then openHUD() end
             end))
             rows[i] = row
         end
@@ -450,6 +518,7 @@ function navigation.setup(spots, ui, actions)
         end))
         top:SetScript("OnHide", function()
             levelBox:ClearFocus()
+            searchBox:ClearFocus()
             for _, row in ipairs(rows) do hover.hide(row) end
         end)
         top:SetScript("OnShow", guard("Abrir Top farmeos", function()
@@ -458,12 +527,16 @@ function navigation.setup(spots, ui, actions)
         end))
     end
 
-    local function showTop()
+    local function showTop(query)
         if menu then menu:Hide() end
         if help then help:Hide() end
+        if journal then journal:Hide() end
         actions.closeSearch()
         if not top then buildTop() end
-        top:Show()
+        local scale = math.min(1, (UIParent:GetWidth()-16)/topWidth, (UIParent:GetHeight()-16)/topHeight)
+        if scale > 0 then top:SetScale(scale) end
+        if type(query) == "string" then setTopQuery(query) end
+        if top:IsShown() then refreshTop() else top:Show() end
     end
 
     local function showHelp()
@@ -486,7 +559,7 @@ function navigation.setup(spots, ui, actions)
             intro:SetSpacing(3)
             local steps = label(help, "GameFontHighlightSmall", 16, -93, 318)
             steps:SetText("|cffffd15c1. Elige|r  Abre Top farmeos para ver opciones acordes a tu nivel.\n\n"
-                .. "|cffffd15c2. Llega|r  Haz clic en una fila para centrar el mapa en la zona.\n\n"
+                .. "|cffffd15c2. Llega|r  Usa Mapa para ver la zona o Abrir HUD para preparar el farmeo.\n\n"
                 .. "|cffffd15c3. Mide|r  En el HUD, pulsa Iniciar antes de farmear. El botín propio y las monedas se registran automáticamente.\n\n"
                 .. "|cffffd15c4. Compara|r  Detén la sesión para guardar el resultado. Auctionator aporta cotizaciones recientes; sin precio disponible se usa el valor de vendedor.")
             steps:SetSpacing(2)

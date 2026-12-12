@@ -145,6 +145,13 @@ assert(#row38 == 7 and row38[4].reason == "Nivel enemigo sin confirmar")
 assert(row38[5].reason == "Sin muestra de botín")
 assert(row38[6].reason == "Valor del botín pendiente")
 assert(row38[7].reason == "Ritmo de referencia pendiente")
+local filter = addon.navigation.filterTop
+local query, rated = filter(row38,"facil linen",false)
+assert(#query==1 and rated==1 and query[1]==row38[1])
+query, rated = filter(row38,"",true)
+assert(#query==count38 and rated==count38 and query[2]==row38[2])
+query, rated = filter({{spot=easy, total=0},{spot=hard}},"",true)
+assert(#query==1 and rated==1 and query[1].total==0)
 
 for _, sample in ipairs({{35, row35}, {38, row38}, {39, row39}, {45, row45}}) do
     local first, second = sample[2][1], sample[2][2]

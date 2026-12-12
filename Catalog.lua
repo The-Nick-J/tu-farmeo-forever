@@ -17,6 +17,7 @@ local function normalize(value)
     end
     return value:gsub("[%p%c]+", " ")
 end
+catalog.normalize = normalize
 function catalog.levelText(spot, area)
     local level = spot.areaMinLevels and spot.areaMinLevels[area] or spot.minLevel
     return level and ("Nv. recomendado %d+"):format(level) or "Nivel sin confirmar"

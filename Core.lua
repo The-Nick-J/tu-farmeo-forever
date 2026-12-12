@@ -497,6 +497,7 @@ local function refresh()
 end
 
 local function selectSpot(index)
+    local allowed = not session.running() or selected == index
     if not session.running() then
         if measurementRoute and measurementRoute.spotID ~= spots[index].id then measurementRoute = nil end
         selected = index
@@ -506,6 +507,7 @@ local function selectSpot(index)
     end
     hud:Show()
     refresh()
+    return allowed
 end
 
 local function buildHUD()
@@ -1699,7 +1701,8 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 message:match("^%s*materiales%s+diagnóstico%s*$") then materialDiagnostic(materialDiag or ""); return end
             local materialQuery = message:match("^%s*materiales%s+(.+)$")
             if materialQuery or message:match("^%s*materiales%s*$") then showMaterials(materialQuery); return end
-            if message:match("^%s*top%s*$") then showTop(); return end
+            local topQuery = message:match("^%s*top%s+(.-)%s*$")
+            if topQuery or message:match("^%s*top%s*$") then showTop(topQuery); return end
             if message:match("^%s*historial%s*$") then if showJournal then showJournal() end; return end
             local crowded = message:match("^%s*competido%s+(%a+)%s*$")
             if crowded == "on" or crowded == "off" then
