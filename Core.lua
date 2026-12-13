@@ -1,6 +1,6 @@
 local _, addon = ...
 local spots
-local showTop, addMinimapButton, showHelp, showJournal, showMaterials, minimapReady
+local showTop, addMinimapButton, showHelp, showJournal, showMaterials, hideMaterials, hideTop, minimapReady
 local catalog, market, hover = addon.catalog, addon.market, addon.hover
 local lootNames = addon.lootNames
 local db, selected, measurementRoute
@@ -1606,7 +1606,8 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
         end)
         buildHUD()
         openSpotMap = addon.navigation.mapAction(prepareMap, report)
-        showMaterials = addon.materialsUI.setup(spots, {panel = panel, label = makeLabel, button = button, guard = guard}, {
+        local openMaterialPanel
+        openMaterialPanel, hideMaterials = addon.materialsUI.setup(spots, {panel = panel, label = makeLabel, button = button, guard = guard}, {
             map = openSpotMap,
             measure = function(row, plannedCount)
                 local spot = row.spot
@@ -1645,9 +1646,14 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
             end,
             context = materialContext,
         })
-        showTop, addMinimapButton, showHelp, showJournal = addon.navigation.setup(spots,
+        showMaterials = function(...)
+            if hideTop then hideTop() end
+            return openMaterialPanel(...)
+        end
+        showTop, addMinimapButton, showHelp, showJournal, hideTop = addon.navigation.setup(spots,
             {panel = panel, label = makeLabel, button = button, guard = guard},
             {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch, materials = showMaterials,
+                closeMaterials = hideMaterials,
                 session = function() selectSpot(selected) end,
                 closeSearch = function() if search then search:Hide() end end,
                 combatHistory = function() return db.sessions, playerCharacter(), session.revision end,

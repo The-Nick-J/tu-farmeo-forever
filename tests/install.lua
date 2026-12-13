@@ -50,6 +50,30 @@ assert(textUnder(ui,"Paño de seda") and textUnder(ui,"Sin Auctionator"))
 assert(textUnder(ui,"#1 ·") and textUnder(ui,"#2 ·") and textUnder(ui,"#3 ·"))
 assert(textUnder(ui,"sin oro/h de AH"))
 assert(textureUnder(ui,"Interface\\Icons\\INV_Fabric_Silk_01"))
+local function press(parent, caption)
+    for _, f in ipairs(parent.children) do
+        if f.kind=="Button" and f:IsVisible() and f:GetText()==caption then
+            assert(f.scripts.OnClick)(f)
+            return
+        end
+    end
+    error("missing button: "..caption)
+end
+local resolve = addon.materialsUI.resolveMaterial
+assert(resolve(" PAÑO de seda ")[1]==4306 and resolve("silk cloth")[1]==4306 and resolve("4306")[1]==4306)
+assert(resolve("Cuero mediano")[1]==2319 and not resolve("Paño") and not resolve("0"))
+local catalog = addon.materials.catalog
+table.insert(catalog,{90001,"Otro material","Other","Tela","Paño de seda"})
+assert(not resolve("paño de seda") and resolve("4306")[1]==4306)
+table.remove(catalog)
+SlashCmdList.TUFARMEOFOREVER("top Silk Cloth")
+local bridge = assert(TuFarmeoForeverTopMaterial)
+assert(textUnder(bridge,"Paño de seda") and textureUnder(bridge,"Interface\\Icons\\INV_Fabric_Silk_01"))
+press(bridge,"Abrir en Materiales")
+assert(textUnder(ui,"Paño de seda") and textUnder(ui,"Sin Auctionator"))
+press(ui,"Volver a Top")
+assert(TuFarmeoForeverTopSearch:GetText()=="Silk Cloth" and bridge:IsVisible())
+SlashCmdList.TUFARMEOFOREVER("materiales 4306")
 local price, age, registerCount, callback = 1234, 0, 0
 local blocked = {}
 function issecretvalue(value) return value == blocked end
@@ -64,6 +88,12 @@ assert(registerCount==1 and type(callback)=="function")
 local function tick(delta) ui.scripts.OnUpdate(ui,delta) end
 tick(.5)
 assert(textUnder(ui,"0 o 12 p 34 c") and textUnder(ui,"oro/h neto"))
+age=5; callback(); tick(.5)
+SlashCmdList.TUFARMEOFOREVER("top 4306")
+press(bridge,"Abrir en Materiales")
+assert(textUnder(ui,"antiguo") and textUnder(ui,"sin oro/h de AH"))
+age=0; callback(); tick(.5)
+
 local input = assert(TuFarmeoForeverMaterialsQuantity)
 local quantityChanged = assert(input.scripts.OnTextChanged)
 input:SetText("20")

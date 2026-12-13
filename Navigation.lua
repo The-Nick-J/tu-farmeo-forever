@@ -287,7 +287,14 @@ end
 function navigation.setup(spots, ui, actions)
     local panel, label, button, guard = ui.panel, ui.label, ui.button, ui.guard
     local top, menu, minimapButton, help, journal, renderJournal
-    local topWidth, topHeight, setTopQuery, refreshTop = 554, 583
+    local topWidth, topHeight, bridgeSpace = 554, 583, 62
+    local showTop, setTopQuery, refreshTop
+    local topExpanded, resumeTop
+    local function fitTop()
+        local height = topExpanded and topHeight + bridgeSpace or topHeight
+        local scale = math.min(1, (UIParent:GetWidth()-16)/topWidth, (UIParent:GetHeight()-16)/height)
+        if scale > 0 then top:SetScale(scale) end
+    end
 
     local function playerLevel()
         return math.max(1, UnitLevel("player") or 1)
@@ -330,6 +337,32 @@ function navigation.setup(spots, ui, actions)
         source:SetTextColor(.72,.76,.83)
         local footer = label(top, "GameFontHighlightSmall", 122, -551, 310)
         footer:SetJustifyH("CENTER")
+
+        local materialCard = CreateFrame("Frame", "TuFarmeoForeverTopMaterial", top)
+        materialCard:SetSize(518,54)
+        materialCard:SetPoint("TOPLEFT",18,-157)
+        local plate = materialCard:CreateTexture(nil,"BACKGROUND")
+        plate:SetAllPoints()
+        plate:SetColorTexture(.095,.17,.21,1)
+        local edge = materialCard:CreateTexture(nil,"ARTWORK")
+        edge:SetPoint("TOPLEFT")
+        edge:SetSize(3,54)
+        edge:SetColorTexture(.45,.86,.72,1)
+        local materialIcon = materialCard:CreateTexture(nil,"ARTWORK")
+        materialIcon:SetPoint("TOPLEFT",12,-11)
+        materialIcon:SetSize(32,32)
+        materialIcon:SetTexCoord(.06,.94,.06,.94)
+        local itemName = label(materialCard,"GameFontHighlight",54,-9,285)
+        itemName:SetMaxLines(1)
+        itemName:SetTextColor(.63,.95,.83)
+        label(materialCard,"GameFontHighlightSmall",54,-31,282):SetText("Último escaneo de AH y rutas del material")
+        local material
+        button(materialCard,"Abrir en Materiales",155,349,15,function()
+            if not material or not actions.materials then return end
+            top:Hide()
+            actions.materials(tostring(material[1]), nil, function() showTop(nil,true) end)
+        end)
+        materialCard:Hide()
 
         local rows, allResults, results = {}, {}, {}
         local level, page, followPlayer, includeProfessions, ratedOnly = playerLevel(), 1, true, false, false
@@ -380,17 +413,45 @@ function navigation.setup(spots, ui, actions)
             end
         end
 
-        local clearSearch = button(top, "Limpiar", 82, 454, 493, function()
+        local function headerButton(title,width,x,y,callback)
+            local widget = button(top,title,width,x,0,callback)
+            widget:ClearAllPoints()
+            widget:SetPoint("TOPLEFT",x,-y)
+            return widget
+        end
+        local clearSearch = headerButton("Limpiar", 82, 454, 66, function()
             searchBox:SetText("")
             searchBox:SetFocus()
         end)
         local function refilter()
             local query = searchBox:GetText() or ""
             local hasTerms
+            material = actions.materials and addon.materialsUI.resolveMaterial(query) or nil
+            materialCard:SetShown(material ~= nil)
+            if material then
+                itemName:SetText(material[2] .. " · " .. material[4])
+                materialIcon:SetTexture(addon.materialsUI.materialTexture(material))
+            end
+            local expanded = material ~= nil
+            if topExpanded ~= expanded then
+                topExpanded = expanded
+                local shift = expanded and bridgeSpace or 0
+                top:SetSize(topWidth,topHeight+shift)
+                footer:ClearAllPoints()
+                footer:SetPoint("TOPLEFT",122,-551-shift)
+                empty:ClearAllPoints()
+                empty:SetPoint("TOPLEFT",24,-204-shift)
+                for i,row in ipairs(rows) do
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT",18,-158-(i-1)*63-shift)
+                end
+                fitTop()
+            end
             results, ranked, hasTerms = navigation.filterTop(allResults, query, ratedOnly)
             placeholder:SetShown(query == "")
             clearSearch:SetEnabled(query ~= "")
-            empty:SetText(hasTerms and "No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro."
+            empty:SetText(material and ("No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales.")
+                or hasTerms and "No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro."
                 or ratedOnly and "No hay rutas con oro/h.\nDesactiva el filtro para ver las demás."
                 or "No hay farmeos en solitario con estos requisitos.\nPrueba otro nivel o incluye profesiones.")
             empty:SetShown(#results == 0)
@@ -428,14 +489,14 @@ function navigation.setup(spots, ui, actions)
             end
             levelBox:ClearFocus()
         end
-        button(top, "Aplicar", 66, 123, 462, applyLevel)
-        button(top, "Mi nivel", 72, 195, 462, function()
+        headerButton("Aplicar", 66, 123, 97, applyLevel)
+        headerButton("Mi nivel", 72, 195, 97, function()
             followPlayer = true
             levelBox:ClearFocus()
             setLevel(playerLevel())
         end)
         local professionButton
-        professionButton = button(top, "Prof.: No", 92, 278, 462, function()
+        professionButton = headerButton("Prof.: No", 92, 278, 97, function()
             includeProfessions = not includeProfessions
             professionButton:SetText(includeProfessions and "Prof.: Sí" or "Prof.: No")
             page = 1; refresh()
@@ -446,7 +507,7 @@ function navigation.setup(spots, ui, actions)
             box:ClearFocus()
         end)
         local ratedButton
-        ratedButton = button(top, "Solo con oro/h: No", 155, 381, 462, function()
+        ratedButton = headerButton("Solo con oro/h: No", 155, 381, 97, function()
             ratedOnly, page = not ratedOnly, 1
             ratedButton:SetText(ratedOnly and "Solo con oro/h: Sí" or "Solo con oro/h: No")
             refilter()
@@ -522,21 +583,30 @@ function navigation.setup(spots, ui, actions)
             for _, row in ipairs(rows) do hover.hide(row) end
         end)
         top:SetScript("OnShow", guard("Abrir Top farmeos", function()
-            followPlayer = true
-            setLevel(playerLevel())
+            if resumeTop then
+                resumeTop = nil
+                refresh()
+            else
+                followPlayer = true
+                setLevel(playerLevel())
+            end
         end))
     end
 
-    local function showTop(query)
+    showTop = function(query, returning)
         if menu then menu:Hide() end
         if help then help:Hide() end
         if journal then journal:Hide() end
+        if actions.closeMaterials then actions.closeMaterials() end
         actions.closeSearch()
         if not top then buildTop() end
-        local scale = math.min(1, (UIParent:GetWidth()-16)/topWidth, (UIParent:GetHeight()-16)/topHeight)
-        if scale > 0 then top:SetScale(scale) end
         if type(query) == "string" then setTopQuery(query) end
-        if top:IsShown() then refreshTop() else top:Show() end
+        fitTop()
+        if top:IsShown() then refreshTop()
+        else
+            resumeTop = returning == true
+            top:Show()
+        end
     end
 
     local function showHelp()
@@ -805,5 +875,7 @@ function navigation.setup(spots, ui, actions)
         return true
     end
 
-    return showTop, addMinimapButton, showHelp, showJournal
+    return showTop, addMinimapButton, showHelp, showJournal, function()
+        if top then top:Hide() end
+    end
 end

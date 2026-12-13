@@ -10,7 +10,7 @@ local fallback = {
     [2770] = "INV_Ore_Copper_01", [2771] = "INV_Ore_Tin_01", [2772] = "INV_Ore_Iron_01",
     [3858] = "INV_Ore_Mithril_02", [10620] = "INV_Ore_Thorium_02",
 }
-local function texture(item)
+function ui.materialTexture(item)
     local fn = C_Item and C_Item.GetItemIconByID or GetItemIcon
     if type(fn) == "function" then
         local ok, icon = pcall(fn, item[1])
@@ -46,10 +46,18 @@ end
 
 function ui.resolveMaterial(query)
     query = normalize(query)
+    if query == "" then return end
+    local byID, match = query:match("^%d+$") ~= nil
     for _, item in ipairs(materials.catalog) do
-        if query == tostring(item[1]) or query == normalize(item[2]) or query == normalize(item[3])
-            or item[5] and query == normalize(item[5]) then return item end
+        if byID then
+            if query == tostring(item[1]) then return item end
+        elseif query == normalize(item[2]) or query == normalize(item[3])
+            or item[5] and query == normalize(item[5]) then
+            if match and match[1] ~= item[1] then return end
+            match = item
+        end
     end
+    return match
 end
 
 local function money(copper)
@@ -134,7 +142,16 @@ function ui.setup(spots, widgets, actions)
             return quote.status == "current" and normal or mute
         end
         field(frame, "GameFontHighlightLarge", 18, 15, 400):SetText("Materiales")
-        field(frame, "GameFontHighlightSmall", 18, 38, 620, mute):SetText("Elige qué necesitas · Compara rutas según tu nivel")
+        local subtitle = field(frame, "GameFontHighlightSmall", 18, 38, 488, mute)
+        local returnToTop
+        local backToTop = button(frame, "Volver a Top", 106, 555, panelHeight - 48, function()
+            local resume = returnToTop
+            if not resume then return end
+            returnToTop = nil
+            frame:Hide()
+            resume()
+        end)
+        backToTop:Hide()
         shade(frame, 18, 58, 668, 1, .16, .20, .27)
         shade(frame, 281, 73, 1, 430, .16, .20, .27)
 
@@ -404,7 +421,7 @@ function ui.setup(spots, widgets, actions)
             revision = market.revision
             for _, row in ipairs(rows) do
                 if row.item then
-                    row.icon:SetTexture(texture(row.item))
+                    row.icon:SetTexture(ui.materialTexture(row.item))
                     local quote = quotes[row.item[1]] or market.materialQuote(row.item[1])
                     quotes[row.item[1]] = quote
                     row.price:SetText(unitPrice(quote, false))
@@ -414,7 +431,7 @@ function ui.setup(spots, widgets, actions)
             local quote = activeItem and quotes[activeItem[1]]
             activeQuote = quote
             if quote then
-                selectedIcon:SetTexture(texture(activeItem))
+                selectedIcon:SetTexture(ui.materialTexture(activeItem))
                 selectedPrice:SetText(unitPrice(quote, true))
                 tint(selectedPrice, quoteTint(quote,gold))
             end
@@ -616,7 +633,11 @@ function ui.setup(spots, widgets, actions)
                 updateQuotes(false)
             end
         end))
-        return function(query, preferredSpot)
+        return function(query, preferredSpot, onReturn)
+            returnToTop = type(onReturn) == "function" and onReturn or nil
+            backToTop:SetShown(returnToTop ~= nil)
+            subtitle:SetText(returnToTop and "Desde Top · Cotización del escaneo y rutas para este material"
+                or "Elige qué necesitas · Compara rutas según tu nivel")
             returnSpot, returnItem = preferredSpot, preferredSpot and tonumber(query) or nil
             if query and query ~= "" then
                 group, page, skipSearchChange = nil, 1, true
@@ -629,11 +650,13 @@ function ui.setup(spots, widgets, actions)
     end
 
     local openQuery
-    return function(query, preferredSpot)
+    return function(query, preferredSpot, onReturn)
         if not frame then openQuery = build() end
         local scale = math.min(1, (UIParent:GetWidth()-16)/704, (UIParent:GetHeight()-16)/panelHeight)
         if scale > 0 then frame:SetScale(scale) end
-        openQuery(query, preferredSpot)
+        openQuery(query, preferredSpot, onReturn)
         frame:Show()
+    end, function()
+        if frame then frame:Hide() end
     end
 end

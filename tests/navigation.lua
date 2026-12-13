@@ -568,3 +568,49 @@ SlashCmdList.TUFARMEOFOREVER("top otra")
 click(oneTopRow("Otra ruta").hudButton)
 assert(not top:IsShown() and hud:IsShown() and not addon.session.running() and TuFarmeoForeverDB.selected=="Otra ruta")
 io.write("OK: búsqueda acentuada, sector, ventana pequeña y botones Mapa/HUD sin iniciar ni cambiar una sesión por accidente\n")
+
+-- Exact catalog lookup bridges even a rated-only, level-1 Top with no results.
+UIParent:SetSize(500,386)
+click(start) -- Begin a session on Otra ruta; navigation must not replace or pause it.
+local bridgeTotals = addon.session.live()
+local selectedBefore = TuFarmeoForeverDB.selected
+local goalBefore = TuFarmeoForeverDB.goalItemID
+SlashCmdList.TUFARMEOFOREVER("top paño de seda")
+local materialCard = assert(TuFarmeoForeverTopMaterial)
+local goToMaterial = assert(child(materialCard, "Button", "Abrir en Materiales"))
+assert(materialCard:IsVisible() and goToMaterial:IsVisible())
+closeTo(top.scale,(386-16)/645)
+local lvl = assert(child(top, "EditBox"))
+lvl:SetText("1"); lvl.scripts.OnEnterPressed(lvl)
+click(assert(child(top, "Button", "Solo con oro/h: No")))
+click(assert(child(top, "Button", "Prof.: No")))
+local clear = assert(child(top, "Button", "Limpiar"))
+assert(clear.point[1]=="TOPLEFT" and clear.point[3]==-66)
+local emptyCombat = child(top, "FontString", "No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales.")
+assert(emptyCombat and emptyCombat:IsVisible())
+for _, f in ipairs(top.children) do assert(type(f.entry)~="table") end
+click(goToMaterial)
+local materialPanel = assert(TuFarmeoForeverMaterials)
+assert(not top:IsShown() and materialPanel:IsVisible() and TuFarmeoForeverMaterialsSearch:GetText()=="4306")
+local back = assert(child(materialPanel, "Button", "Volver a Top"))
+assert(back:IsVisible() and addon.session.live()==bridgeTotals and TuFarmeoForeverDB.selected==selectedBefore
+    and TuFarmeoForeverDB.goalItemID==goalBefore)
+click(back)
+assert(top:IsVisible() and not materialPanel:IsShown())
+assert(searchBox:GetText()=="paño de seda" and lvl:GetText()=="1" and emptyCombat:IsVisible())
+assert(child(top,"Button","Prof.: Sí") and child(top,"Button","Solo con oro/h: Sí"))
+assert(addon.session.live()==bridgeTotals)
+for _, query in ipairs({"PAÑO de seda", "Silk Cloth", "4306", "Cuero mediano"}) do
+    searchBox:SetText(query)
+    assert(goToMaterial:IsVisible(),query)
+end
+for _, query in ipairs({"paño", "zona 20", "999999","!"}) do
+    searchBox:SetText(query)
+    assert(not goToMaterial:IsVisible(),query)
+end
+closeTo(top.scale,(386-16)/583)
+searchBox:SetText("4306")
+assert(materialCard:IsVisible())
+SlashCmdList.TUFARMEOFOREVER("materiales 4306")
+assert(not top:IsShown() and not back:IsVisible(), "standalone Materiales has no contextual back action")
+io.write("OK: Top ↔ Materiales, alias/ID, filtros conservados, ventana pequeña y sesión intacta\n")
