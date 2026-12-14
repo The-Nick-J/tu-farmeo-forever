@@ -1,6 +1,8 @@
 local addon = {}
 local frames, messages, advanceClock = dofile("tests/support/fake-ui.lua")
 local widget = CreateFrame
+Minimap = widget("Frame","Minimap",UIParent)
+UISpecialFrames = {}
 local function rect(l, t, r, b) return {{l, t}, {r, t}, {r, b}, {l, b}} end
 local function spot(id, map, outlines)
     return {id = id, name = id, map = map, zone = "Zona " .. map, target = "Prueba", loot = "", outlines = outlines}
@@ -614,3 +616,41 @@ assert(materialCard:IsVisible())
 SlashCmdList.TUFARMEOFOREVER("materiales 4306")
 assert(not top:IsShown() and not back:IsVisible(), "standalone Materiales has no contextual back action")
 io.write("OK: Top ↔ Materiales, alias/ID, filtros conservados, ventana pequeña y sesión intacta\n")
+
+-- The minimap coin opens the center-screen launcher, independent of its parent.
+UIParent:SetSize(390,335)
+local coin = assert(TuFarmeoForeverMinimapButton)
+local menu = assert(TuFarmeoForeverMenu)
+assert(menu.parent==UIParent and menu.point[1]=="CENTER" and menu.point[2]==UIParent)
+assert(not menu:IsShown())
+local escRegistered
+for _, name in ipairs(UISpecialFrames) do if name==menu:GetName() then escRegistered=true end end
+assert(escRegistered)
+local function menuCard(title)
+    for _, f in ipairs(menu.children) do
+        if f.kind=="Button" and child(f,"FontString",title) then return f end
+    end
+    error("Missing menu entry "..title)
+end
+click(coin)
+assert(menu:IsVisible() and not materialPanel:IsShown())
+closeTo(menu.scale,(390-16)/474)
+for _, name in ipairs({"Materiales","Top farmeos","Buscar farmeos","Sesión de farmeo","Historial","Cómo empezar"}) do
+    assert(menuCard(name):IsVisible())
+end
+assert(addon.session.running() and addon.session.live()==bridgeTotals)
+Minimap:Hide(); assert(menu:IsVisible()); Minimap:Show()
+click(coin); assert(not menu:IsShown())
+click(coin)
+local close = assert(child(menu,"Button"))
+click(close); assert(not menu:IsShown())
+click(coin); click(menuCard("Top farmeos"))
+assert(top:IsShown() and not menu:IsShown())
+click(coin); assert(menu:IsShown() and not top:IsShown())
+click(menuCard("Materiales"))
+assert(materialPanel:IsShown() and not menu:IsShown())
+click(coin); click(menuCard("Historial"))
+assert(historyPanel:IsShown() and not menu:IsShown())
+click(coin); click(menuCard("Sesión de farmeo"))
+assert(hud:IsShown() and not menu:IsShown() and addon.session.live()==bridgeTotals)
+io.write("OK: moneda abre el panel centrado, cierra y navega sin tocar la sesión\n")

@@ -831,46 +831,80 @@ function navigation.setup(spots, ui, actions)
         rim:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
         minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
 
-        menu = panel(UIParent, 184, 211)
+        local width, height = 474, 303
+        menu = panel(UIParent, width, height, "TuFarmeoForeverMenu")
         menu:SetFrameStrata("DIALOG")
         menu:EnableMouse(true)
         menu:SetClampedToScreen(true)
-        menu:SetPoint("TOPRIGHT", minimapButton, "BOTTOMLEFT", 2, 2)
+        menu:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        menu:SetBackdropColor(.045,.055,.073,.98)
+        menu:SetBackdropBorderColor(.29,.34,.43)
         menu:Hide()
-        label(menu, "GameFontNormal", 13, -11, 158):SetText("Tu Farmeo Forever")
-        button(menu, "Materiales", 160, 12, 152, function()
-            menu:Hide(); if help then help:Hide() end; if top then top:Hide() end
-            actions.materials()
-        end)
-        button(menu, "Top farmeos", 160, 12, 124, showTop)
-        button(menu, "Buscar farmeos", 160, 12, 96, function()
-            menu:Hide()
-            if help then help:Hide() end
-            if top then top:Hide() end
-            actions.search()
-        end)
-        button(menu, "Sesión de farmeo", 160, 12, 68, function()
-            menu:Hide()
-            if help then help:Hide() end
-            if top then top:Hide() end
-            actions.session()
-        end)
-        button(menu, "Historial", 160, 12, 40, showJournal)
-        button(menu, "Cómo empezar", 160, 12, 12, showHelp)
+        if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = menu:GetName() end
+        local close = CreateFrame("Button", nil, menu, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT",-7,-7)
+        close:SetScript("OnClick",function() menu:Hide() end)
+        label(menu,"GameFontNormalLarge",20,-17,395):SetText("Tu Farmeo Forever")
+        local intro = label(menu,"GameFontHighlightSmall",20,-43,410)
+        intro:SetText("Elige qué buscar o retoma tu sesión.")
+        intro:SetTextColor(.72,.77,.85)
+        local divider = menu:CreateTexture(nil,"ARTWORK")
+        divider:SetPoint("TOPLEFT",20,-64)
+        divider:SetSize(434,1)
+        divider:SetColorTexture(.21,.27,.35,1)
+        local entries = {
+            {"Materiales", "Precios de subasta y rutas por objeto.", actions.materials},
+            {"Top farmeos", "Compara rutas y oro por hora.", showTop},
+            {"Buscar farmeos", "Encuentra una zona, enemigo o botín.", actions.search},
+            {"Sesión de farmeo", "Abre el HUD sin iniciar el contador.", actions.session},
+            {"Historial", "Consulta resultados y botín guardado.", showJournal},
+            {"Cómo empezar", "Aprende a elegir y medir una ruta.", showHelp},
+        }
+        for i, entry in ipairs(entries) do
+            local card = CreateFrame("Button", nil, menu)
+            card:SetSize(212,60)
+            card:SetPoint("TOPLEFT",20+(i-1)%2*222,-77-math.floor((i-1)/2)*68)
+            local base = card:CreateTexture(nil,"BACKGROUND")
+            base:SetAllPoints()
+            base:SetColorTexture(.080,.112,.16,1)
+            local hoverTexture = card:CreateTexture(nil,"HIGHLIGHT")
+            hoverTexture:SetAllPoints()
+            hoverTexture:SetColorTexture(.35,.66,.70,.16)
+            local title = label(card,"GameFontHighlight",12,-9,176)
+            title:SetText(entry[1])
+            title:SetTextColor(.66,.92,.86)
+            local desc = label(card,"GameFontHighlightSmall",12,-30,187)
+            desc:SetText(entry[2])
+            desc:SetTextColor(.73,.79,.87)
+            desc:SetMaxLines(2)
+            label(card,"GameFontNormal",192,-9,12):SetText("›")
+            local action = entry[3]
+            card:SetScript("OnClick",guard(entry[1],function()
+                menu:Hide()
+                action()
+            end))
+        end
         minimapButton:SetScript("OnClick", guard("Menú del minimapa", function()
-            if GameTooltip:IsOwned(minimapButton) then GameTooltip:Hide() end
-            menu:SetShown(not menu:IsShown())
+            if GameTooltip and GameTooltip:IsOwned(minimapButton) then GameTooltip:Hide() end
+            if menu:IsShown() then menu:Hide(); return end
+            if top then top:Hide() end
+            if help then help:Hide() end
+            if journal then journal:Hide() end
+            if actions.closeMaterials then actions.closeMaterials() end
+            actions.closeSearch()
+            local scale = math.min(1, (UIParent:GetWidth()-16)/width, (UIParent:GetHeight()-16)/height)
+            if scale > 0 then menu:SetScale(scale) end
+            menu:Show()
         end))
-        minimapButton:SetScript("OnHide", function() menu:Hide() end)
         minimapButton:SetScript("OnEnter", function(self)
-            if menu:IsShown() then return end
+            if menu:IsShown() or not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:SetText("Tu Farmeo Forever", 1, .78, .42)
-            GameTooltip:AddLine("Clic para abrir el menú", .84, .82, .77)
+            GameTooltip:AddLine("Clic para abrir el panel principal", .84, .82, .77)
             GameTooltip:Show()
         end)
         minimapButton:SetScript("OnLeave", function(self)
-            if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
         end)
         return true
     end

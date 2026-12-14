@@ -8,6 +8,7 @@ Este ZIP contiene solamente **Tu Farmeo Forever**. Auctionator y OpenMap son ind
 
 ## Prueba rápida (sin obligación de farmear)
 
+- **Menú:** pulsa la moneda del minimapa. Debe abrir el panel central con seis accesos; vuelve a pulsarla, usa la X o presiona Esc para cerrarlo. Abrirlo no empieza ni pausa una sesión.
 - **Top:** escribe `/tf top arathi`, prueba **Solo con oro/h** y pulsa **Mapa** o **Abrir HUD**. El primero centra el sector; el segundo abre el HUD sin empezar a contar ni sustituir una sesión activa. **Limpiar** vuelve a mostrar todas las rutas que cumplen tus filtros.
 - **De Top a Materiales:** escribe `/tf top paño de seda` (también sirve `4306`). Aunque la lista de combate esté vacía, se muestra el icono del objeto. Pulsa **Abrir en Materiales** y luego **Volver a Top**: se conservan búsqueda, nivel y filtros. El cambio de panel no afecta el farmeo activo.
 - **Seda:** escribe `/tf materiales paño de seda`. Prueba seleccionarla con flechas y escribe `40` en **Cantidad**. Según tu nivel, aparecen hasta tres rutas. Si bien el rendimiento es orientativo, puedes comparar minutos o abrir el mapa para ver el inicio de una ruta.
