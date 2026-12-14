@@ -254,12 +254,29 @@ local function showReward(value, coins, streak, special, coinsSpecial)
     if not total then return end
     clearReward()
     local serial = rewardSerial
-    local label = coinsSpecial and "¡MONEDAS EXTRA!" or (special and "¡BOTÍN DESTACADO!" or "BOTÍN")
+    local lootPotential = math.max(0, (value or 0) - (coins or 0))
+    local label = coinsSpecial and "¡MONEDAS EXTRA!"
+        or (special and lootPotential > 0 and "¡BOTÍN DESTACADO!"
+            or special and "¡RECOMPENSA DESTACADA!"
+            or (coins or 0) > 0 and lootPotential > 0 and "MONEDAS + BOTÍN"
+            or (coins or 0) > 0 and "MONEDAS RECOGIDAS"
+            or "VALOR POTENCIAL DEL BOTÍN")
     if streak >= 5 then label = ("¡COMBO ×%d!"):format(streak)
     elseif streak >= 3 then label = ("RACHA ×%d"):format(streak) end
     rewardCaption:SetText(label)
-    local amount = coinsSpecial and coins or value
-    rewardValue:SetText(amount > 0 and ("+" .. coinText(amount, 16, true)) or "Objeto recogido")
+    if coinsSpecial and (coins or 0) > 0 then
+        rewardValue:SetText("+" .. coinText(coins, 14, true) .. (lootPotential > 0
+            and ("\nBotín sin vender: ~" .. coinText(lootPotential, 13, true)) or ""))
+    elseif (coins or 0) > 0 and lootPotential > 0 then
+        rewardValue:SetText("Monedas: +" .. coinText(coins, 13, true)
+            .. "\nSi vendes el botín: ~" .. coinText(lootPotential, 13, true))
+    elseif (coins or 0) > 0 then
+        rewardValue:SetText("+" .. coinText(coins, 16, true) .. " recogidas")
+    elseif lootPotential > 0 then
+        rewardValue:SetText("Si vendes el botín: ~" .. coinText(lootPotential, 14, true))
+    else
+        rewardValue:SetText("Objeto recogido")
+    end
     if highlighted then
         rewardCaption:SetTextColor(1, .84, .30)
         rewardValue:SetTextColor(1, .96, .71)
@@ -297,7 +314,7 @@ local function showReward(value, coins, streak, special, coinsSpecial)
             particle.texture:Show()
         end
     end
-    local target = total.coins + total.vendor + total.auction
+    local target = total.coins or 0
     local from = math.min(displayedCopper or 0, target)
     local step = 0
     local steps = highlighted and 30 or 12
@@ -389,9 +406,11 @@ local function refreshTimer(force)
     if not force and seconds == lastSeconds and total == lastTotal and coins == lastCoins
         and skipped == lastSkipped and paused == lastPaused and pauseReason == lastPauseReason then return end
     lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, lastPauseReason = seconds, total, coins, skipped, paused, pauseReason
-    local copper = total and total.coins + total.vendor + total.auction or 0
+    local coinsCopper = total and (total.coins or 0) or 0
+    local lootPotentialCopper = total and ((total.vendor or 0) + (total.auction or 0)) or 0
+    local copper = coinsCopper + lootPotentialCopper
     setTextIfChanged(timeValue, ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
-    if not motion then displayCoins(copper) end
+    if not motion then displayCoins(coinsCopper) end
     local hourly = total and seconds >= 60 and copper * .36 / elapsed
     setTextIfChanged(paceValue, hourly and ("%.2f"):format(hourly) or "—")
     if not total or saved then pauseButton:Disable() else pauseButton:Enable() end
@@ -404,11 +423,11 @@ local function refreshTimer(force)
             or (total and "En curso" or "Lista para iniciar"))
     if partial then
         state = state .. " · Registro parcial"
-    elseif total and total.vendor + total.auction > 0 then
-        state = state .. " · Incluye valor del botín"
+    elseif total and total.quantity > 0 and lootPotentialCopper > 0 then
+        state = state .. " · Botín ~" .. coinText(lootPotentialCopper, 10, true) .. " si lo vendes"
     end
     if saved and total.best then
-        state = "Guardada · Mejor recogida " .. coinText(total.best, 12, true) .. (partial and " · Parcial" or "")
+        state = "Guardada · Mejor recompensa potencial " .. coinText(total.best, 12, true) .. (partial and " · Parcial" or "")
     end
     local goalText, progress
     if saved then
@@ -556,7 +575,7 @@ local function buildHUD()
         return makeLabel(hud, "GameFontHighlightLarge", x + 10, -100, width - 20)
     end
     timeValue = card(16, "TIEMPO ACTIVO", 104)
-    moneyValue = card(128, "TOTAL ESTIMADO", 134)
+    moneyValue = card(128, "MONEDAS RECOGIDAS", 134)
     paceValue = card(270, "ORO/H ESTIMADO", 118)
     moneyValue:SetTextColor(1, .83, .50)
     paceValue:SetTextColor(1, .83, .50)

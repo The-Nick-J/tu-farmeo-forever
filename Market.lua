@@ -41,13 +41,14 @@ function market.netAuctionCopper(gross)
 end
 
 local function freshPrice(suffix, item)
+    local api = auctionAPI()
+    if suffix ~= "ItemLink" or not (api and type(api.GetAuctionAgeByItemLink) == "function"
+        and type(api.IsAuctionDataExactByItemLink) == "function") then return end
+    if auctionCall("IsAuctionDataExactByItemLink", item) ~= true then return end
     local price = auctionCall("GetAuctionPriceBy" .. suffix, item)
     if type(price) ~= "number" or price <= 0 or price >= math.huge or price ~= price then return end
-    local api = auctionAPI()
-    if api["GetAuctionAgeBy" .. suffix] then
-        local age = auctionCall("GetAuctionAgeBy" .. suffix, item)
-        if type(age) ~= "number" or age < 0 or age > maxAuctionAge or age ~= age then return end
-    end
+    local age = auctionCall("GetAuctionAgeByItemLink", item)
+    if type(age) ~= "number" or age < 0 or age > maxAuctionAge or age ~= age then return end
     return market.netAuctionCopper(price)
 end
 
@@ -72,7 +73,7 @@ local function itemInfo(item)
         requestedItems[item.id] = true
         C_Item.RequestLoadItemDataByID(item.id)
     end
-    return itemName, plain(info[11]), plain(info[3]), plain(info[14])
+    return itemName, plain(info[11]), plain(info[3]), plain(info[14]), plain(info[2])
 end
 
 local function isTradeable(quality, bindType, fallback)
@@ -83,15 +84,11 @@ local function isTradeable(quality, bindType, fallback)
 end
 
 local function itemValue(item, sampleVendor)
-    local itemName, vendor, quality, bindType = itemInfo(item)
+    local itemName, vendor, quality, bindType, clientLink = itemInfo(item)
     if type(vendor) ~= "number" then vendor = sampleVendor end
     local auction
     if not item.vendorOnly and isTradeable(quality, bindType, item.tradeable == true) then
-        if item.link then
-            auction = freshPrice("ItemLink", item.link)
-        else
-            auction = freshPrice("ItemID", item.id)
-        end
+        auction = freshPrice("ItemLink", item.link or clientLink)
     end
     if auction and auction > (vendor or 0) then return auction, true, itemName end
     return vendor, false, itemName
