@@ -159,6 +159,26 @@ local function inScope(target)
     return false
 end
 
+local onStatusChanged, shownSpot, shownPaused, shownReason
+
+function session.status()
+    if not active then return end
+    local reason = active.manualPause and "manual" or next(openedTransactions) and "gestión"
+        or active.afk and "ausencia" or active.outOfScope and "zona" or nil
+    return active.spotID, active.pausedAt ~= nil, reason
+end
+
+function session.watchStatus(callback)
+    onStatusChanged = callback
+end
+
+local function notifyStatus()
+    local spot, paused, reason = session.status()
+    if spot == shownSpot and paused == shownPaused and reason == shownReason then return end
+    shownSpot, shownPaused, shownReason = spot, paused, reason
+    if onStatusChanged then onStatusChanged() end
+end
+
 local function syncTransactionPause()
     if not active then return end
     local shouldPause = next(openedTransactions) ~= nil or active.afk == true or active.manualPause == true or active.outOfScope
@@ -168,6 +188,7 @@ local function syncTransactionPause()
         active.pausedSeconds = (active.pausedSeconds or 0) + math.max(0, GetTime() - active.pausedAt)
         active.pausedAt = nil
     end
+    notifyStatus()
 end
 
 local function checkScope(leavingWorld)
@@ -419,9 +440,8 @@ function session.live()
         active.summaryChanged = false
     end
     local elapsed = elapsedTime(active)
-    local reason = active.manualPause and "manual" or next(openedTransactions) and "gestión"
-        or active.afk and "ausencia" or active.outOfScope and "zona" or nil
-    return active.totals, elapsed, active.pausedAt ~= nil, reason
+    local _, paused, reason = session.status()
+    return active.totals, elapsed, paused, reason
 end
 
 function session.personalRate(sessionsBySpot, spotID, character, level, class)
@@ -558,6 +578,7 @@ function session.stop()
     local entry = snapshotEntry(duration, paused, GetServerTime and GetServerTime())
     archive(active.spotID, entry)
     active = nil
+    notifyStatus()
     return entry
 end
 
@@ -674,6 +695,7 @@ function session.init(sessions, guard, reward, savedState, character, profession
                 archive(active.spotID, entry)
             end
             active = nil
+            notifyStatus()
             return
         end
         checkScope(false)

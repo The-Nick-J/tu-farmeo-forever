@@ -852,11 +852,12 @@ function navigation.setup(spots, ui, actions)
         divider:SetPoint("TOPLEFT",20,-64)
         divider:SetSize(434,1)
         divider:SetColorTexture(.21,.27,.35,1)
+        local refreshSessionCard
         local entries = {
             {"Materiales", "Precios de subasta y rutas por objeto.", actions.materials},
             {"Top farmeos", "Compara rutas y oro por hora.", showTop},
             {"Buscar farmeos", "Encuentra una zona, enemigo o botín.", actions.search},
-            {"Sesión de farmeo", "Abre el HUD sin iniciar el contador.", actions.session},
+            {"Abrir HUD", "", actions.session, true},
             {"Historial", "Consulta resultados y botín guardado.", showJournal},
             {"Cómo empezar", "Aprende a elegir y medir una ruta.", showHelp},
         }
@@ -878,12 +879,45 @@ function navigation.setup(spots, ui, actions)
             desc:SetTextColor(.73,.79,.87)
             desc:SetMaxLines(2)
             label(card,"GameFontNormal",192,-9,12):SetText("›")
+            if entry[4] then
+                local accent = card:CreateTexture(nil,"ARTWORK")
+                accent:SetPoint("TOPLEFT",0,-5)
+                accent:SetSize(2,50)
+                local route = label(card,"GameFontHighlightSmall",12,-44,187)
+                desc:SetMaxLines(1)
+                route:SetMaxLines(1)
+                if route.SetWordWrap then route:SetWordWrap(false) end
+                local reasons = {manual="manual", ["gestión"]="servicios", ausencia="ausencia", zona="fuera de zona"}
+                refreshSessionCard = function()
+                    local name, running, paused, reason = actions.sessionStatus()
+                    title:SetText(running and "Volver al HUD" or "Abrir HUD")
+                    route:SetText(name or "")
+                    route:SetTextColor(.73,.79,.87)
+                    if paused then
+                        desc:SetText(reasons[reason] and ("En pausa · " .. reasons[reason]) or "En pausa")
+                        desc:SetTextColor(1,.77,.44)
+                        accent:SetColorTexture(1,.72,.30,1)
+                    elseif running then
+                        desc:SetText("En curso")
+                        desc:SetTextColor(.61,.92,.77)
+                        accent:SetColorTexture(.38,.85,.65,1)
+                    else
+                        desc:SetText("Sin sesión · ruta seleccionada")
+                        desc:SetTextColor(.73,.79,.87)
+                        accent:SetColorTexture(.37,.45,.55,1)
+                    end
+                end
+            end
             local action = entry[3]
             card:SetScript("OnClick",guard(entry[1],function()
                 menu:Hide()
                 action()
             end))
         end
+        menu:SetScript("OnShow", refreshSessionCard)
+        actions.watchSession(function()
+            if menu:IsVisible() then refreshSessionCard() end
+        end)
         minimapButton:SetScript("OnClick", guard("Menú del minimapa", function()
             if GameTooltip and GameTooltip:IsOwned(minimapButton) then GameTooltip:Hide() end
             if menu:IsShown() then menu:Hide(); return end

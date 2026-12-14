@@ -1654,7 +1654,18 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
             {panel = panel, label = makeLabel, button = button, guard = guard},
             {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch, materials = showMaterials,
                 closeMaterials = hideMaterials,
-                session = function() selectSpot(selected) end,
+                session = function() hud:Show(); refresh() end,
+                sessionStatus = function()
+                    local id, paused, reason = session.status()
+                    if id then
+                        for _, spot in ipairs(spots) do
+                            if spot.id == id then return spot.name, true, paused, reason end
+                        end
+                        return "Ruta no disponible", true, paused, reason
+                    end
+                    return spots[selected].name, false
+                end,
+                watchSession = function(callback) session.watchStatus(guard("Estado del menú", callback)) end,
                 closeSearch = function() if search then search:Hide() end end,
                 combatHistory = function() return db.sessions, playerCharacter(), session.revision end,
                 personalRate = function(spot, level, class)
@@ -1751,7 +1762,14 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 print(("Tu Farmeo Forever · mapa: %s (%s) · modo: %s · marcas: %s · farmeos: %d · marcas calibradas: %d"):format(
                     mapReady and "listo" or "pendiente", tostring(mapID or "?"),
                     stitched and "OpenMap continuo" or "base", db.hideMapSpots and "ocultas" or "visibles", #spots, mapOutlineCount or 0))
-                print(("Tu Farmeo Forever · datos: %s · build Forever %s · catálogo integrado %d rutas"):format(
+                local readMetadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+                local version = publicCall(readMetadata, "TuFarmeoForever", "Version")
+                local stamp = publicCall(readMetadata, "TuFarmeoForever", "X-Git-Commit")
+                if type(stamp) ~= "string" or not stamp:match("^[0-9a-f]+$") or #stamp ~= 40 then stamp = nil end
+                local _, clientBuild = publicCall(GetBuildInfo)
+                print(("Tu Farmeo Forever · addon: %s (%s) · cliente: %s"):format(
+                    tostring(version or "n/d"), stamp and stamp:sub(1, 12) or "sin sello Git", tostring(clientBuild or "n/d")))
+                print(("Tu Farmeo Forever · datos: %s · build de los datos Forever %s · catálogo integrado %d rutas"):format(
                     tostring(metadata.catalog or "n/d"), tostring(metadata.clientBuild or "n/d"), #(_G.TuFarmeoForeverLocalCatalog or {})))
                 print("Tu Farmeo Forever · Auctionator: " .. (market.auctionatorAvailable() and "conectado" or "no disponible"))
                 return

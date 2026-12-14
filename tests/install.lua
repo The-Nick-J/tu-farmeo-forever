@@ -2,8 +2,10 @@
 -- When run outside the checkout (e.g. an unpacked ZIP), pass the absolute fixture path.
 local addon = {}
 local frames, messages = dofile(arg[1] or "tests/support/fake-ui.lua")
-local unique, count = {}, 0
+local unique, count, metadata = {}, 0, {}
 for line in io.lines("TuFarmeoForever.toc") do
+    local field, value = line:match("^## ([%w-]+):%s*(.-)%s*$")
+    if field then metadata[field] = value end
     local file = line:match("^%s*([^#%s]%S*)%s*$")
     if file then
         assert(file:match("^[%w_/]+%.lua$") and not unique[file], file)
@@ -44,6 +46,16 @@ end
 dispatch("ADDON_LOADED","TuFarmeoForever")
 dispatch("PLAYER_LOGIN")
 assert(SlashCmdList.TUFARMEOFOREVER, messages[1])
+C_AddOns = {GetAddOnMetadata = function(addonName, key)
+    assert(addonName == "TuFarmeoForever")
+    return metadata[key]
+end}
+function GetBuildInfo() return "1.60.1", "123456" end
+assert(#messages == 0, table.concat(messages,"\n"))
+SlashCmdList.TUFARMEOFOREVER("diagnostico")
+local expectedBuild = metadata["X-Git-Commit"] and metadata["X-Git-Commit"]:sub(1,12) or "sin sello Git"
+assert(table.concat(messages, "\n"):find("addon: " .. metadata.Version .. " (" .. expectedBuild .. ") · cliente: 123456",1,true))
+for i = #messages, 1, -1 do messages[i] = nil end
 SlashCmdList.TUFARMEOFOREVER("materiales 4306")
 local ui = assert(TuFarmeoForeverMaterials)
 assert(textUnder(ui,"Paño de seda") and textUnder(ui,"Sin Auctionator"))

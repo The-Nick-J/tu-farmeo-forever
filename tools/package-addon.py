@@ -4,13 +4,18 @@ import argparse
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = "TuFarmeoForever"
 
 
-def package(output: Path) -> None:
+def git(*args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(ROOT), *args]).decode("utf-8")
+
+
+def package(output: Path, stamp_git: bool = False) -> None:
     files = {f"{ADDON}.toc", "README.md"}
     toc_files = set()
     for raw in (ROOT / f"{ADDON}.toc").read_text(encoding="utf-8-sig").splitlines():
@@ -40,11 +45,26 @@ def package(output: Path) -> None:
         source = ROOT / name
         if not source.is_file() or not source.resolve().is_relative_to(ROOT):
             raise ValueError(f"Invalid addon file: {name}")
+    stamp = None
+    if stamp_git:
+        if git("status", "--porcelain", "--untracked-files=all"):
+            raise ValueError("A stamped build requires a clean Git checkout")
+        stamp = git("rev-parse", "HEAD").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", stamp):
+            raise ValueError("Unexpected Git commit ID")
+        if files.difference(git("ls-files", "-z").split("\0")):
+            raise ValueError("Stamped ZIP contains files outside the commit")
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name in sorted(files):
             info = zipfile.ZipInfo(f"{ADDON}/{name}", (1980, 1, 1, 0, 0, 0))
             info.external_attr = (stat.S_IFREG | 0o644) << 16
-            archive.writestr(info, (ROOT / name).read_bytes(), zipfile.ZIP_DEFLATED, compresslevel=6)
+            contents = (ROOT / name).read_bytes()
+            if name == f"{ADDON}.toc" and stamp:
+                # Preserve the TOC header and line endings; only the archived bytes change.
+                newline = b"\r\n" if b"\r\n" in contents else b"\n"
+                first, rest = contents.split(newline, 1)
+                contents = newline.join((first, f"## X-Git-Commit: {stamp}".encode("ascii"), rest))
+            archive.writestr(info, contents, zipfile.ZIP_DEFLATED, compresslevel=6)
     with zipfile.ZipFile(output) as archive:
         assert archive.testzip() is None
     print(f"{len(files)} files; {output.stat().st_size:,} bytes")
@@ -53,4 +73,6 @@ def package(output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Output ZIP file")
-    package(parser.parse_args().output)
+    parser.add_argument("--stamp-git", action="store_true", help="Identify a clean checkout in the ZIP TOC")
+    args = parser.parse_args()
+    package(args.output, args.stamp_git)

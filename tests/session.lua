@@ -359,6 +359,8 @@ now = now + 60
 boot("fixture")
 local _, restoredTime, stillPaused, restoredReason = session.live()
 assert(restoredTime == 30 and stillPaused and restoredReason == "manual")
+local restoredSpot, restoredPaused, restoredStatus = session.status()
+assert(restoredSpot == "pausa-manual" and restoredPaused and restoredStatus == "manual")
 now = now + 10
 event("MAIL_SHOW")
 assert(session.setManualPause(false))

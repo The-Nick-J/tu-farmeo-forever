@@ -635,7 +635,7 @@ end
 click(coin)
 assert(menu:IsVisible() and not materialPanel:IsShown())
 closeTo(menu.scale,(390-16)/474)
-for _, name in ipairs({"Materiales","Top farmeos","Buscar farmeos","Sesión de farmeo","Historial","Cómo empezar"}) do
+for _, name in ipairs({"Materiales","Top farmeos","Buscar farmeos","Volver al HUD","Historial","Cómo empezar"}) do
     assert(menuCard(name):IsVisible())
 end
 assert(addon.session.running() and addon.session.live()==bridgeTotals)
@@ -651,6 +651,33 @@ click(menuCard("Materiales"))
 assert(materialPanel:IsShown() and not menu:IsShown())
 click(coin); click(menuCard("Historial"))
 assert(historyPanel:IsShown() and not menu:IsShown())
-click(coin); click(menuCard("Sesión de farmeo"))
-assert(hud:IsShown() and not menu:IsShown() and addon.session.live()==bridgeTotals)
-io.write("OK: moneda abre el panel centrado, cierra y navega sin tocar la sesión\n")
+local function dispatchSession(event, ...)
+    for _, frame in ipairs(frames) do
+        if frame.events and frame.events[event] and frame.scripts.OnEvent then frame.scripts.OnEvent(frame,event,...) end
+    end
+end
+click(coin)
+local sessionCard = menuCard("Volver al HUD")
+assert(child(sessionCard,"FontString","En curso") and child(sessionCard,"FontString","Otra ruta"))
+SlashCmdList.TUFARMEOFOREVER("pausa")
+assert(child(sessionCard,"FontString","En pausa · manual"))
+dispatchSession("MAIL_SHOW")
+SlashCmdList.TUFARMEOFOREVER("continuar")
+assert(child(sessionCard,"FontString","En pausa · servicios"))
+local afk = true
+UnitIsAFK = function() return afk end
+dispatchSession("PLAYER_FLAGS_CHANGED","player")
+dispatchSession("MAIL_CLOSED")
+assert(child(sessionCard,"FontString","En pausa · ausencia"))
+click(sessionCard)
+local totals, _, paused = addon.session.live()
+assert(hud:IsShown() and not menu:IsShown() and totals==bridgeTotals and paused)
+assert(TuFarmeoForeverDB.selected==selectedBefore and TuFarmeoForeverDB.goalItemID==goalBefore)
+afk = false
+dispatchSession("PLAYER_FLAGS_CHANGED","player")
+click(coin); assert(child(sessionCard,"FontString","En curso"))
+click(start) -- The visible panel reacts to stop without polling.
+assert(child(sessionCard,"FontString","Sin sesión · ruta seleccionada"))
+click(coin); click(coin)
+click(menuCard("Abrir HUD")); assert(not addon.session.running())
+io.write("OK: moneda abre el panel centrado y estado cambia sin tocar sesión ni meta\n")

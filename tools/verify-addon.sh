@@ -12,10 +12,16 @@ for test_file in tests/*.lua; do
     printf '\n>> %s\n' "$test_file"
     "$lua_bin" "$test_file"
 done
-"$python_bin" tools/package-addon.py "$temp/TuFarmeoForever.zip"
-"$python_bin" tools/package-addon.py "$temp/repeat.zip"
+package_args=()
+stamp=""
+if git rev-parse --verify HEAD >/dev/null 2>&1 && [[ -z "$(git status --porcelain --untracked-files=all)" ]]; then
+    stamp=$(git rev-parse HEAD)
+    package_args+=(--stamp-git)
+fi
+"$python_bin" tools/package-addon.py "$temp/TuFarmeoForever.zip" "${package_args[@]}"
+"$python_bin" tools/package-addon.py "$temp/repeat.zip" "${package_args[@]}"
 cmp "$temp/TuFarmeoForever.zip" "$temp/repeat.zip"
-"$python_bin" - "$temp" <<'PY'
+"$python_bin" - "$temp" "$stamp" <<'PY'
 import sys
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -27,7 +33,9 @@ with zipfile.ZipFile(root / "TuFarmeoForever.zip") as archive:
     assert all(not PurePosixPath(n).is_absolute() and ".." not in PurePosixPath(n).parts
                and PurePosixPath(n).parts[0] == "TuFarmeoForever" for n in names)
     assert not any({"tools", "tests", ".git", "SavedVariables"}.intersection(PurePosixPath(n).parts) for n in names)
-    assert "TuFarmeoForever/TuFarmeoForever.toc" in names
+    toc = archive.read("TuFarmeoForever/TuFarmeoForever.toc").decode("utf-8-sig")
+    stamps = [line for line in toc.splitlines() if line.startswith("## X-Git-Commit:")]
+    assert stamps == ([f"## X-Git-Commit: {sys.argv[2]}"] if sys.argv[2] else [])
     for name in ("LICENSE-material-drops.txt", "LICENSE-material-nodes.txt", "Prueba-en-Forever.md"):
         assert f"TuFarmeoForever/Data/{name}" in names
     archive.extractall(root)
