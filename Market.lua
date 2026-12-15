@@ -40,14 +40,15 @@ function market.netAuctionCopper(gross)
     return gross - math.ceil(gross / auctionCommissionDivisor)
 end
 
-local function freshPrice(suffix, item)
+local function freshPrice(link)
+    if type(link) ~= "string" or link == "" then return end
     local api = auctionAPI()
-    if suffix ~= "ItemLink" or not (api and type(api.GetAuctionAgeByItemLink) == "function"
+    if not (api and type(api.GetAuctionAgeByItemLink) == "function"
         and type(api.IsAuctionDataExactByItemLink) == "function") then return end
-    if auctionCall("IsAuctionDataExactByItemLink", item) ~= true then return end
-    local price = auctionCall("GetAuctionPriceBy" .. suffix, item)
+    if auctionCall("IsAuctionDataExactByItemLink", link) ~= true then return end
+    local price = auctionCall("GetAuctionPriceByItemLink", link)
     if type(price) ~= "number" or price <= 0 or price >= math.huge or price ~= price then return end
-    local age = auctionCall("GetAuctionAgeByItemLink", item)
+    local age = auctionCall("GetAuctionAgeByItemLink", link)
     if type(age) ~= "number" or age < 0 or age > maxAuctionAge or age ~= age then return end
     return market.netAuctionCopper(price)
 end
@@ -88,7 +89,7 @@ local function itemValue(item, sampleVendor)
     if type(vendor) ~= "number" then vendor = sampleVendor end
     local auction
     if not item.vendorOnly and isTradeable(quality, bindType, item.tradeable == true) then
-        auction = freshPrice("ItemLink", item.link or clientLink)
+        auction = freshPrice(item.link or clientLink)
     end
     if auction and auction > (vendor or 0) then return auction, true, itemName end
     return vendor, false, itemName

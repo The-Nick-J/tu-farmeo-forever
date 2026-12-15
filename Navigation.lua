@@ -91,7 +91,8 @@ function navigation.mapAction(prepare, report)
                 if not request.bounds then
                     request.setFocus = request.setFocus or prepare()
                     if request.setFocus then
-                        local bounds = request.setFocus(spot, request.area, request.point)
+                        -- A ready route without map geometry can still show its zone.
+                        local bounds = request.setFocus(spot, request.area, request.point) or {0, 0, 1, 1}
                         if type(bounds) == "table" and finite(bounds[1]) and finite(bounds[2])
                             and finite(bounds[3]) and finite(bounds[4])
                             and bounds[3] > bounds[1] and bounds[4] > bounds[2] then
