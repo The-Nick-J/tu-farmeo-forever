@@ -515,12 +515,56 @@ local function refresh()
     end
 end
 
+local trackedNPCs = {}
+local function updateNameplateMarker(unit)
+    if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit and UnitGUID) then return end
+    local plate = C_NamePlate.GetNamePlateForUnit(unit)
+    if not plate then return end
+    local marker = plate.TuFarmeoForeverTargetCoin
+    if not marker then
+        marker = plate:CreateTexture(nil, "OVERLAY", nil, 7)
+        marker:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+        marker:SetTexCoord(.08, .92, .08, .92)
+        marker:SetSize(18, 18)
+        marker:SetPoint("BOTTOM", plate, "TOP", 0, 2)
+        plate.TuFarmeoForeverTargetCoin = marker
+    end
+    local guid = UnitGUID(unit)
+    if issecretvalue and issecretvalue(guid) then marker:Hide(); return end
+    local unitType, _, _, _, _, npcID = strsplit("-", guid or "")
+    marker:SetShown((unitType == "Creature" or unitType == "Vehicle") and trackedNPCs[tonumber(npcID)] == true)
+end
+
+local function refreshTargetMarkers(targetSpot)
+    for id in pairs(trackedNPCs) do trackedNPCs[id] = nil end
+    local spot = targetSpot or (spots and spots[selected])
+    local estimate = spot and market.estimate(spot)
+    local model = estimate and estimate.model
+    for _, id in ipairs(model and (model.npcs or model.enemyIDs) or spot and spot.enemyIDs or {}) do
+        if type(id) == "number" then trackedNPCs[id] = true end
+    end
+    local count = type(MAX_NAMEPLATES) == "number" and MAX_NAMEPLATES or 40
+    for i = 1, count do updateNameplateMarker("nameplate" .. i) end
+end
+
+local targetMarkerEvents = CreateFrame("Frame")
+targetMarkerEvents:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+targetMarkerEvents:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+targetMarkerEvents:SetScript("OnEvent", function(_, event, unit)
+    if event == "NAME_PLATE_UNIT_ADDED" then updateNameplateMarker(unit)
+    elseif C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+        local plate = C_NamePlate.GetNamePlateForUnit(unit)
+        if plate and plate.TuFarmeoForeverTargetCoin then plate.TuFarmeoForeverTargetCoin:Hide() end
+    end
+end)
+
 local function selectSpot(index)
     local allowed = not session.running() or selected == index
     if not session.running() then
         if measurementRoute and measurementRoute.spotID ~= spots[index].id then measurementRoute = nil end
         selected = index
         db.selected = spots[index].id
+        refreshTargetMarkers(spots[index])
     elseif selected ~= index then
         report("Seleccionar farmeo", "Detén la sesión antes de cambiar de farmeo.")
     end
@@ -946,6 +990,9 @@ local function buildMap()
                 line:SetColorTexture(rgb[1], rgb[2], rgb[3], .8)
             end
         end
+        for _, pointMarker in ipairs(region.pointMarkers or {}) do
+            pointMarker:SetVertexColor(active and 1 or .92, active and .87 or .72, active and .45 or .25, active and 1 or .9)
+        end
         if region.artScale then
             for _, line in ipairs(region.lines) do line:SetThickness((active and 2.25 or 1.25) / region.artScale) end
         end
@@ -1244,6 +1291,15 @@ local function buildMap()
                 local line = art:CreateLine(nil, "OVERLAY")
                 region.lines[i] = line
             end
+            if region.kind == "points" then
+                region.pointMarkers = {}
+                for i = 1, #region.outline do
+                    local pointMarker = art:CreateTexture(nil, "OVERLAY", nil, 3)
+                    pointMarker:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+                    pointMarker:SetTexCoord(.08, .92, .08, .92)
+                    region.pointMarkers[i] = pointMarker
+                end
+            end
             styleRegion(region)
         end
         local g = region.geometry
@@ -1272,6 +1328,11 @@ local function buildMap()
                 local a, b = region.outline[i], region.outline[i % #region.outline + 1]
                 line:SetStartPoint("TOPLEFT", art, a[1] * sx - dx, dy - a[2] * sy)
                 line:SetEndPoint("TOPLEFT", art, b[1] * sx - dx, dy - b[2] * sy)
+            end
+            for i, pointMarker in ipairs(region.pointMarkers or {}) do
+                local point = region.outline[i]
+                pointMarker:ClearAllPoints()
+                pointMarker:SetPoint("CENTER", art, "TOPLEFT", point[1] * sx - dx, dy - point[2] * sy)
             end
             region.artSX, region.artSY = sx, sy
         end
@@ -1372,10 +1433,12 @@ local function buildMap()
                 local g = region.geometry
                 local focused = region.spot == focus and (not focusArea or region.area == focusArea)
                 local enabled = focused or not db.hideMapSpots
-                local zoomed = g and (focused or not api or width * scale * g.sx >= viewWidth * .8)
+                local pointSet = region.kind == "points"
+                local threshold = pointSet and .08 or .8
+                local zoomed = g and (focused or not api or width * scale * g.sx >= viewWidth * threshold)
                 local showArt = enabled and zoomed and region.kind ~= "entrance" and (not left or
                     (g.right >= left - padX and g.left <= right + padX and g.bottom >= top - padY and g.top <= bottom + padY))
-                local showMarker = enabled and g and (zoomed or region.first) and (not left or
+                local showMarker = enabled and g and (pointSet and not zoomed or not pointSet and (zoomed or region.first)) and (not left or
                     (g.x >= left - padX and g.x <= right + padX and g.y >= top - padY and g.y <= bottom + padY))
                 if focused and (showArt or showMarker) then focusVisible = true end
                 styleRegion(region)
@@ -1408,6 +1471,9 @@ local function buildMap()
                         region.artScale = scale
                         local thickness = ((hovered == region or focused) and 2.25 or 1.25) / scale
                         for _, line in ipairs(region.lines) do line:SetThickness(thickness) end
+                        for _, pointMarker in ipairs(region.pointMarkers or {}) do
+                            pointMarker:SetSize(13 / scale, 13 / scale)
+                        end
                     end
                     detailed[#detailed + 1] = region
                 end
@@ -1488,6 +1554,7 @@ local function buildMap()
             banner:Hide()
         end
         focus, focusArea, focusBounds, markerHover, focusPoint = spot, areaIndex, nil, nil, point
+        refreshTargetMarkers(spot)
         materialMarker:Hide()
         hideTrace()
         if spot then
@@ -1620,6 +1687,7 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
             if spot.id == previous then selected = index; break end
         end
         market.init(report)
+        refreshTargetMarkers()
         session.init(db.sessions, guard, showReward, db, playerCharacter(), function(profession)
             return gatheringRank(professionRanks(), profession)
         end)

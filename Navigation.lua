@@ -89,26 +89,36 @@ function navigation.mapAction(prepare, report)
                 and view:GetWidth() > 0 and view:GetHeight() > 0 then
                 local spot = request.spot
                 if not request.bounds then
-                    local setFocus = prepare()
-                    if setFocus then
-                        request.clearFocus = setFocus
-                        request.bounds = setFocus(spot, request.area, request.point) or {0, 0, 1, 1}
+                    request.setFocus = request.setFocus or prepare()
+                    if request.setFocus then
+                        local bounds = request.setFocus(spot, request.area, request.point)
+                        if type(bounds) == "table" and finite(bounds[1]) and finite(bounds[2])
+                            and finite(bounds[3]) and finite(bounds[4])
+                            and bounds[3] > bounds[1] and bounds[4] > bounds[2] then
+                            request.bounds, request.clearFocus = bounds, request.setFocus
+                        end
                     end
                 end
                 if request.bounds then
                     if focusOpenMap(spot, request.bounds) then return finish() end
                     if map:GetMapID() == spot.map then
-                        focusBaseMap(map, canvas, view, request.bounds)
-                        return finish()
-                    end
-                    if map.SetMapID and not request.mapSet then
-                        request.mapSet = true
-                        map:SetMapID(spot.map)
+                        request.mapReadyFrames = (request.mapReadyFrames or 0) + 1
+                        if request.mapReadyFrames >= 2 then
+                            focusBaseMap(map, canvas, view, request.bounds)
+                            return finish()
+                        end
+                    else
+                        request.mapReadyFrames = 0
+                        local now = GetTime()
+                        if map.SetMapID and (not request.mapSetAt or now - request.mapSetAt > .5) then
+                            request.mapSetAt = now
+                            map:SetMapID(spot.map)
+                        end
                     end
                 end
             end
         end
-        if request.remaining <= 0 then fail("No se pudo abrir el mapa de ese farmeo.") end
+        if request.remaining <= 0 then fail("No se pudo centrar el mapa en ese farmeo.") end
     end
 
     updater:SetScript("OnUpdate", function(_, elapsed)
@@ -123,7 +133,7 @@ function navigation.mapAction(prepare, report)
         end
         if type(point) ~= "table" or not (finite(point[1]) and point[1] >= 0 and point[1] <= 1
             and finite(point[2]) and point[2] >= 0 and point[2] <= 1) then point = nil end
-        request = {spot = spot, area = area, point = point, remaining = 2}
+        request = {spot = spot, area = area, point = point, remaining = 5}
         local ok, err = pcall(showWorldMap)
         if not ok then return fail(err) end
         request.opened = WorldMapFrame
