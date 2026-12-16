@@ -535,11 +535,11 @@ local function updateNameplateMarker(unit)
     marker:SetShown((unitType == "Creature" or unitType == "Vehicle") and trackedNPCs[tonumber(npcID)] == true)
 end
 
-local function refreshTargetMarkers(targetSpot, areaIndex)
+local function refreshTargetMarkers()
     for id in pairs(trackedNPCs) do trackedNPCs[id] = nil end
-    local spot = targetSpot or (spots and spots[selected])
-    if not targetSpot then areaIndex = db.selectedArea end
-    local estimate = spot and market.estimate(spot, areaIndex)
+    -- Map previews never change the player's selected farming route.
+    local spot = spots and spots[selected]
+    local estimate = spot and market.estimate(spot, db.selectedArea)
     local model = estimate and estimate.model
     for _, id in ipairs(model and (model.npcs or model.enemyIDs) or spot and (spot.enemyIDs or spot.materialNPCs) or {}) do
         if type(id) == "number" then trackedNPCs[id] = true end
@@ -566,7 +566,7 @@ local function selectSpot(index, areaIndex, route)
         db.selectedArea = areaIndex
         selected = index
         db.selected = spots[index].id
-        refreshTargetMarkers(spots[index], areaIndex)
+        refreshTargetMarkers()
     elseif selected ~= index then
         report("Seleccionar farmeo", "Detén la sesión antes de cambiar de farmeo.")
     end
@@ -960,12 +960,25 @@ local function buildMap()
             return raw[1], raw[2]
         end
     end
-    local banner = panel(map, 372, 32)
+    local banner = panel(map, 372, 46)
     banner:SetPoint("BOTTOMLEFT", map.ScrollContainer or map, "BOTTOMLEFT", 12, 32)
     banner:SetFrameStrata("DIALOG")
-    local bannerText = makeLabel(banner, "GameFontNormalSmall", 10, -10, 245)
-    button(banner, "Abrir sesión", 101, 262, 4, function()
+    local bannerText = makeLabel(banner, "GameFontNormalSmall", 10, -8, 245)
+    local bannerStatus = makeLabel(banner, "GameFontHighlightSmall", 10, -24, 245)
+    bannerStatus:SetMaxLines(1)
+    bannerStatus:SetTextColor(.74, .81, .90)
+    local function previewingOtherRoute()
+        local id = session.status()
+        return id and focus and focus.id ~= id
+    end
+    local bannerAction = button(banner, "Abrir sesión", 101, 262, 11, function()
         if not focus then return end
+        if previewingOtherRoute() then
+            map:Hide()
+            hud:Show()
+            refresh()
+            return
+        end
         for index, spot in ipairs(spots) do
             if spot == focus then
                 local sector = focusArea
@@ -1510,6 +1523,12 @@ local function buildMap()
             banner:SetShown(not not focusVisible)
         end
         focusDirty, lastHidden = false, db.hideMapSpots
+        if banner:IsShown() then
+            local preview = previewingOtherRoute()
+            setTextIfChanged(bannerAction, preview and "Volver al HUD" or "Abrir sesión")
+            setTextIfChanged(bannerStatus, preview and ("Solo vista previa · " .. spots[selected].name)
+                or "Abrir el HUD no inicia el farmeo.")
+        end
         visibleMap, lastAPI, lastProject, lastUnproject = mapID, api, projection, unprojection
         lastWidth, lastHeight, lastViewWidth, lastLevel, lastScale = width, height, viewWidth, level, scale
         lastLeft, lastTop, lastRight, lastBottom = left, top, right, bottom
@@ -1585,7 +1604,6 @@ local function buildMap()
             banner:Hide()
         end
         focus, focusArea, focusBounds, markerHover, focusPoint = spot, areaIndex, nil, nil, point
-        refreshTargetMarkers(spot, areaIndex)
         materialMarker:Hide()
         hideTrace()
         if spot then

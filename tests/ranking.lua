@@ -61,9 +61,20 @@ function GetCursorPosition() return 512, 384 end
 function GetAverageItemLevel() return 25, 24 end
 
 local price, age, auctionUpdate = 1400, 1
+local exact, hasLink = true, true
+local link = "item:123:0:0:0:0:0:0:0"
+C_Item = {GetItemInfo = function(id)
+    if id == 123 then return "Tela de prueba", hasLink and link or nil end
+end}
 Auctionator = {API = {v1 = {
     GetAuctionPriceByItemID = function(_, id) if id == 123 then return price end end,
     GetAuctionAgeByItemID = function() return age end,
+    GetAuctionPriceByItemLink = function(_, item) if item == link then return price end end,
+    GetAuctionAgeByItemLink = function(_, item) if item == link then return age end end,
+    IsAuctionDataExactByItemLink = function(_, item)
+        assert(type(item) == "string", "query needs an item link")
+        return item == link and exact
+    end,
     RegisterForDBUpdate = function(_, callback) auctionUpdate = callback end,
 }}}
 
@@ -202,6 +213,15 @@ age = 4
 auctionUpdate()
 top.scripts.OnUpdate(top, .4)
 assert(firstRow.title:GetText() == easy.id)
+age, exact = 1, false
+auctionUpdate()
+top.scripts.OnUpdate(top, .4)
+assert(firstRow.title:GetText() == easy.id, "no exact variant price means vendor fallback")
+exact, hasLink = true, false
+auctionUpdate()
+top.scripts.OnUpdate(top, .4)
+assert(firstRow.title:GetText() == easy.id, "no loaded link means vendor fallback")
+hasLink = true
 age, price = 1, 1400
 auctionUpdate()
 top.scripts.OnUpdate(top, .4)
@@ -213,7 +233,7 @@ for _, frame in ipairs(UIParent.children) do
     assert(not child(frame, "Button", "Guardar"))
 end
 assert(child(hud, "FontString", "Lista para iniciar"))
-for _, title in ipairs({"TIEMPO ACTIVO", "TOTAL ESTIMADO", "ORO/H ESTIMADO", "—"}) do
+for _, title in ipairs({"TIEMPO ACTIVO", "MONEDAS RECOGIDAS", "ORO/H ESTIMADO", "—"}) do
     assert(child(hud, "FontString", title))
 end
 assert(child(hud, "Button", "Materiales") and child(hud, "Button", "Buscar") and child(hud, "Button", "Top") and child(hud, "Button", "Historial"))
@@ -265,7 +285,7 @@ assert(child(hud, "FontString", "2 |TInterface\\MoneyFrame\\UI-GoldIcon:16:16|t 
 assert(not hudLoot:IsShown())
 start.scripts.OnClick()
 assert(start.text == "Iniciar" and not addon.session.running() and ticker.cancelled)
-assert(child(hud, "FontString", "Guardada · Mejor recogida 2 |TInterface\\MoneyFrame\\UI-GoldIcon:12:12|t"))
+assert(child(hud, "FontString", "Guardada · Mejor recompensa potencial 2 |TInterface\\MoneyFrame\\UI-GoldIcon:12:12|t"))
 local saved = TuFarmeoForeverDB.sessions[easy.id][1]
 assert(saved.capture == "loot" and saved.seconds == 600 and saved.direct == 2 and not saved.combat)
 assert(#TuFarmeoForeverDB.sessions[easy.id] == 1 and #TuFarmeoForeverDB.sessions[hard.id] == 4)
@@ -295,7 +315,7 @@ end
 after[#after]()
 local toast
 for _, frame in ipairs(hud.children) do
-    if child(frame, "FontString", "BOTÍN") then toast = frame end
+    if child(frame, "FontString", "MONEDAS RECOGIDAS") then toast = frame end
 end
 assert(toast and toast:IsShown() and motion)
 for _ = 1, 12 do motion.tick() end

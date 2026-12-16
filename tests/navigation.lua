@@ -27,6 +27,20 @@ for line in io.lines("TuFarmeoForever.toc") do
     end
 end
 local init = frames[#frames]
+TuFarmeoForeverOnlineDrops = TuFarmeoForeverOnlineDrops or {}
+TuFarmeoForeverOnlineDrops["Otra ruta"] = {npcs={90001}}
+TuFarmeoForeverOnlineDrops["Sectores"] = {npcs={90002}}
+local plates = {nameplate1=widget("Frame",nil,UIParent), nameplate2=widget("Frame",nil,UIParent)}
+for _, plate in pairs(plates) do plate.TuFarmeoForeverTargetCoin = false end
+local npcs = {nameplate1=90001,nameplate2=90002}
+C_NamePlate = {GetNamePlateForUnit=function(unit) return plates[unit] end}
+local readGUID = UnitGUID
+function UnitGUID(unit)
+    if npcs[unit] then return ("Creature-0-1-2-3-%d-00"):format(npcs[unit]) end
+    return readGUID(unit)
+end
+function strsplit(_, guid) return guid:match("^([^-]+)%-([^-]+)%-([^-]+)%-([^-]+)%-([^-]+)%-([^-]+)") end
+local function npcCoin(unit) return assert(plates[unit].TuFarmeoForeverTargetCoin):IsShown() end
 init.scripts.OnEvent(init, "ADDON_LOADED", "TuFarmeoForever")
 
 local function tick(elapsed)
@@ -125,6 +139,8 @@ tick()
 assert(targetMap == 20 and mapChanges == 1 and type(map.pan) ~= "table")
 map.mapID = targetMap
 tick()
+assert(map.pan == nil, "base map must settle before centering")
+tick()
 closeTo(map.pan[1], 4 / 3)
 closeTo(map.pan[2], .5)
 closeTo(map.pan[3], .45)
@@ -142,19 +158,19 @@ for _, art in ipairs(canvas.children[1].children) do
 end
 assert(TuFarmeoForeverDB.hideMapSpots)
 click(topRow("Sectores"))
-tick()
+tick(); tick()
 assert(banner("Farmeo en el mapa · Sectores"):IsVisible() and opens == 2 and mapChanges == 1)
 
 -- Changing the base-map zone never carries marks to that zone or automatically jumps back.
 map.mapID = 10
-tick()
+tick(); tick()
 assert(#visibleMarkers() == 0 and not banner("Farmeo en el mapa · Sectores"):IsVisible() and mapChanges == 1)
 map.mapID = 20
-tick()
+tick(); tick()
 assert(#visibleMarkers() == 2)
 map:Hide()
 click(topRow("Sectores"))
-tick()
+tick(); tick()
 assert(#visibleMarkers() == 2 and banner("Farmeo en el mapa · Sectores"):IsVisible())
 map:Hide()
 map:Show()
@@ -172,14 +188,27 @@ local start = assert(child(hud, "Button", "Iniciar"))
 click(start)
 assert(start:GetText() == "Detener")
 click(child(hud, "Button", "Mapa"))
-tick()
+tick(); tick()
 assert(start:GetText() == "Detener" and hud:IsShown() and TuFarmeoForeverDB.selected == "Otra ruta")
 assert(#visibleMarkers() == 1 and banner("Farmeo en el mapa · Otra ruta"):IsVisible())
 
 click(topRow("Sectores"))
-tick()
+tick(); tick()
 assert(banner("Farmeo en el mapa · Sectores"):IsVisible())
 assert(start:GetText() == "Detener" and TuFarmeoForeverDB.selected == "Otra ruta")
+assert(npcCoin("nameplate1") and not npcCoin("nameplate2"), "preview never retargets in-world coins")
+local previewBanner = assert(banner("Farmeo en el mapa · Sectores"))
+assert(child(previewBanner, "FontString", "Solo vista previa · Otra ruta"))
+addon.session.setManualPause(true)
+local previousGoal = TuFarmeoForeverDB.goalItemID
+click(assert(child(previewBanner, "Button", "Volver al HUD")))
+local _, _, paused = addon.session.live()
+assert(not map:IsShown() and hud:IsShown() and paused and TuFarmeoForeverDB.selected == "Otra ruta"
+    and TuFarmeoForeverDB.goalItemID == previousGoal)
+addon.session.setManualPause(false)
+click(topRow("Sectores"))
+tick(); tick()
+
 click(topRow("Sectores"), "RightButton")
 assert(TuFarmeoForeverDB.selected == "Otra ruta")
 assert(messages[#messages]:find("Detén la sesión antes de cambiar", 1, true))
@@ -189,7 +218,7 @@ click(topRow("Sin contorno"))
 tick()
 assert(targetMap == 30)
 map.mapID = targetMap
-tick()
+tick(); tick()
 assert(banner("Farmeo sin marca · Sin contorno"):IsVisible() and #visibleMarkers() == 0)
 closeTo(map.pan[1], 1)
 closeTo(map.pan[2], .5)
@@ -201,7 +230,7 @@ click(child(hud, "Button", "Mapa"))
 tick()
 assert(targetMap == 20 and not addon.session.running() and TuFarmeoForeverDB.selected == "Otra ruta")
 map.mapID = targetMap
-tick()
+tick(); tick()
 assert(TuFarmeoForeverDB.sessions["Otra ruta"])
 TuFarmeoForeverDB.hideMapSpots = false
 map.mapID, view.scale, view.scrollX, view.scrollY = 40, 1, .5, .5
@@ -209,7 +238,7 @@ tick()
 click(assert(visibleMarkers()[1]))
 assert(TuFarmeoForeverDB.selected == "Entrada")
 click(child(hud, "Button", "Mapa"))
-tick()
+tick(); tick()
 closeTo(map.pan[2], .78)
 closeTo(map.pan[3], .24)
 assert(#visibleMarkers() == 1 and banner("Farmeo en el mapa · Entrada"):IsVisible())
@@ -287,6 +316,16 @@ local focused = banner("Farmeo en el mapa · Sectores")
 assert(focused.point[1] == "BOTTOMLEFT")
 click(assert(child(focused, "Button", "Abrir sesión")))
 assert(not map:IsShown() and hud:IsShown() and TuFarmeoForeverDB.selected == "Sectores")
+assert(not npcCoin("nameplate1") and npcCoin("nameplate2"), "explicit idle route selection retargets coins")
+for _, frame in ipairs(frames) do
+    if frame.events and frame.events.NAME_PLATE_UNIT_ADDED then
+        frame.scripts.OnEvent(frame, "NAME_PLATE_UNIT_REMOVED", "nameplate2")
+        assert(not npcCoin("nameplate2"))
+        npcs.nameplate2 = 90100
+        frame.scripts.OnEvent(frame, "NAME_PLATE_UNIT_ADDED", "nameplate2")
+        assert(not npcCoin("nameplate2"), "recycled plate must not show previous NPC coin")
+    end
+end
 
 -- A closed map stays closed and an unavailable canvas fails once.
 click(topRow("Sin contorno"))
@@ -298,11 +337,11 @@ click(topRow("Sectores"))
 tick(1.2)
 local before = #messages
 tick(1)
-tick(1)
-assert(#messages == before + 1 and messages[#messages]:find("No se pudo abrir el mapa", 1, true))
+tick(2.9)
+assert(#messages == before + 1 and messages[#messages]:find("No se pudo centrar el mapa", 1, true))
 for _, message in ipairs(messages) do
     assert(message:find("Detén la sesión antes de cambiar", 1, true)
-        or message:find("No se pudo abrir el mapa", 1, true), message)
+        or message:find("No se pudo centrar el mapa", 1, true), message)
 end
 io.write("OK: Top, ficha, sesión, carga tardía, mapa base, OpenMap, sectores, entradas y rutas sin contorno\n")
 
@@ -365,7 +404,7 @@ end
 assert(pointCard and pointCard.route.pointKind=="hotspot")
 map.mapID = 30
 click(pointCard)
-tick()
+tick(); tick()
 assert(map:IsShown() and TuFarmeoForeverDB.selected=="Sectores")
 closeTo(map.pan[2], .64)
 closeTo(map.pan[3], .35)
@@ -403,7 +442,7 @@ local function decorations()
     return dots, lines, pool
 end
 map.mapID=30
-openTrace(); tick()
+openTrace(); tick(); tick()
 local dots, links, pool = decorations()
 assert(#dots==4 and #links==4 and pool==8)
 closeTo(links[1].startPoint[3], .64 * canvas.width)
@@ -456,7 +495,7 @@ assert(#decorations()==0 and #messages==before)
 OpenMapAPI.ShowWorld=function() error("pan unavailable") end
 openTrace(); tick()
 assert(targetMap==30 and #messages==before)
-map.mapID=30; tick()
+map.mapID=30; tick(); tick()
 assert(#decorations()==4 and banner(pathCaption):IsVisible())
 -- OpenMap can host the whole stitched view on the current zone's
 -- canvas. Neighbouring zones can legitimately project beyond 0..1.
@@ -558,7 +597,7 @@ searchBox:SetText("fria")
 selectedRow = oneTopRow("Sectores",2)
 map.mapID=20
 click(selectedRow.mapButton)
-tick()
+tick(); tick()
 assert(not top:IsShown() and map:IsShown() and addon.session.live()==activeTotals)
 closeTo(map.pan[2], .75)
 closeTo(map.pan[3], .55)
