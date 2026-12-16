@@ -202,6 +202,38 @@ local function position(width, height)
     frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 end
 
+local function unitPrice(copper)
+    if type(copper) ~= "number" or copper <= 0 then return "—" end
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    return (g > 0 and g .. "|cffffce54o|r " or "")
+        .. (s > 0 and s .. "|cffd5ddea p|r " or "") .. (c > 0 and c .. "|cffed995fc|r" or "")
+end
+
+local function lootTable(source, spot, area, top, width)
+    local ids = addon.market.lootList(spot, area)
+    if #ids == 0 then return top end
+    local size = math.max(1, math.min(5, math.floor((UIParent:GetHeight()-top-166)/26)))
+    local pages = math.ceil(#ids/size)
+    local page = math.max(1, math.min(source.lootPage or 1, pages))
+    source.lootPage, source.lootPages = page, pages
+    local right = width - padding
+    label("Por unidad" .. (pages > 1 and (" · Rueda %d/%d"):format(page,pages) or ""),
+        "GameFontNormalSmall", palette.gold, padding, top, right-padding-183)
+    label("Subasta", "GameFontNormalSmall", palette.accent, right-182, top, 94, "RIGHT")
+    label("Vendedor", "GameFontNormalSmall", palette.muted, right-85, top, 85, "RIGHT")
+    top = top + 17
+    for i = (page-1)*size+1, math.min(page*size,#ids) do
+        local name, art, price, vendor, status = addon.market.lootPrice(ids[i])
+        borderedIcon(art or icons.loot, padding, top, 22)
+        local h = label(name, "GameFontHighlightSmall", palette.text, padding+27, top+4, right-padding-212)
+        local a = label(price and unitPrice(price) or status=="not_current" and "Antiguo" or "—",
+            "GameFontHighlightSmall", palette.accent, right-182, top+4, 94, "RIGHT")
+        local v = label(unitPrice(vendor), "GameFontHighlightSmall", palette.text, right-85, top+4, 85, "RIGHT")
+        top = top + math.max(26,h+8,a+8,v+8)
+    end
+    return top + 4
+end
+
 function hover.show(source, spot, area, personal, map, rank)
     if not frame then build() end
     labelCount, textureCount = 0, 0
@@ -222,6 +254,7 @@ function hover.show(source, spot, area, personal, map, rank)
     local objective = sector and sector.name or addon.enemyNames.targetText(spot)
     top = detail("Objetivo", objective, icons.target, top, width)
     top = detail("Botín", spot.loot, icons.loot, top, width)
+    if rank and addon.market.lootList then top = lootTable(source, spot, area, top, width) end
     if personal ~= nil and not (rank and rank.personal) then
         top = top + label("Historial de la ruta · " .. amount(personal) .. " oro/h", "GameFontNormalSmall",
             palette.accent, padding, top, inner) + 8

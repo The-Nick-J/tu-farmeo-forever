@@ -410,10 +410,13 @@ function navigation.setup(spots, ui, actions)
             nextPage:SetEnabled(page < pages)
             footer:SetText(#results > 0 and ("%d / %d · %d rutas · %d con oro/h"):format(page,pages,#results,ranked) or "")
             for i, row in ipairs(rows) do
+                local active = row.entry and row.showLoot and hover.owns(row)
                 if row.entry then hover.hide(row) end
                 local rank = (page - 1) * pageSize + i
                 local entry = results[rank]
+                if active and entry and (row.entry.spot ~= entry.spot or row.entry.areaIndex ~= entry.areaIndex) then row.lootPage = 1 end
                 row.entry = entry
+                if active and entry then row.showLoot() end
                 row:SetShown(entry ~= nil)
                 if entry then
                     local areaName = entry.areaName and entry.areaName:match("^(.-) · ") or entry.areaName
@@ -594,11 +597,19 @@ function navigation.setup(spots, ui, actions)
             row.combat:SetMaxLines(1)
             row.amount = label(row, "GameFontNormal", 371, -7, 136)
             row.amount:SetJustifyH("RIGHT")
-            row:SetScript("OnEnter", guard("Detalle de Top farmeos", function()
+            row.showLoot = guard("Detalle de Top farmeos", function()
                 if not row.entry then return end
                 local _, measured = actions.rate(row.entry.spot)
                 hover.show(row, row.entry.spot, row.entry.areaIndex, measured, false, row.entry)
-            end))
+            end)
+            row:SetScript("OnEnter", function() row.lootPage = 1; row.showLoot() end)
+            if row.EnableMouseWheel then
+                row:EnableMouseWheel(true)
+                row:SetScript("OnMouseWheel", function(_, delta)
+                    row.lootPage = math.max(1, math.min(row.lootPages or 1, (row.lootPage or 1)-delta))
+                    row.showLoot()
+                end)
+            end
             row:SetScript("OnLeave", function() hover.hide(row) end)
             local function mapRoute()
                 if not row.entry or not finite(row.entry.spot.map) or row.entry.spot.map <= 0 then return end
@@ -1002,9 +1013,9 @@ function navigation.setup(spots, ui, actions)
         actions.watchSession(function()
             if menu:IsVisible() then refreshSessionCard() end
         end)
-        minimapButton:SetScript("OnClick", guard("Menú del minimapa", function()
+        local function openMenu()
             if GameTooltip and GameTooltip:IsOwned(minimapButton) then GameTooltip:Hide() end
-            if menu:IsShown() then menu:Hide(); return end
+
             if top then top:Hide() end
             if help then help:Hide() end
             if journal then journal:Hide() end
@@ -1013,6 +1024,10 @@ function navigation.setup(spots, ui, actions)
             local scale = math.min(1, (UIParent:GetWidth()-16)/width, (UIParent:GetHeight()-16)/height)
             if scale > 0 then menu:SetScale(scale) end
             menu:Show()
+        end
+        addon.openMenu = openMenu
+        minimapButton:SetScript("OnClick", guard("Menú del minimapa", function()
+            if menu:IsShown() then menu:Hide() else openMenu() end
         end))
         minimapButton:SetScript("OnEnter", function(self)
             if menu:IsShown() or not GameTooltip then return end

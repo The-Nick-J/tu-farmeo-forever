@@ -83,7 +83,7 @@ local function itemInfo(item)
     if not itemName and positiveInteger(id) and C_Item and C_Item.RequestLoadItemDataByID and not requestedItems[id] then
         requestItem(id, 1)
     end
-    return itemName, plain(info[11]), plain(info[3]), plain(info[14]), link or plain(info[2])
+    return itemName, plain(info[11]), plain(info[3]), plain(info[14]), link or plain(info[2]), plain(info[10])
 end
 
 local function isTradeable(quality, bindType, fallback)
@@ -124,21 +124,29 @@ function market.sessionQuote(item)
 end
 
 local function scanShortcut()
-    local parent = _G.AuctionHouseFrame
+    local parent = _G.AuctionHouseFrame or _G.AuctionFrame
     if not parent or market.scanButton then return end
     local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    button:SetSize(182, 20)
+    button:SetSize(265, 22)
     button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -32, -2)
-    button:SetText("Escanear con Auctionator")
+    button:SetText("Actualizar precios · Tu Farmeo Forever")
     button:SetScript("OnClick", function()
         if not auctionAPI() then
             print("Tu Farmeo Forever: Auctionator no está disponible.")
             return
         end
         local tab = _G.AuctionatorTabs_Auctionator
-        -- In Auctionator 352 the tab click only opens the native UI. The user starts the scan there.
+        -- Use the native scan mode and cooldown in the original hardware click.
         if tab and type(tab.Click) == "function" then pcall(tab.Click, tab) end
         local native = _G.AuctionatorConfigFrame and _G.AuctionatorConfigFrame.ScanButton
+        if native and type(native.Click) == "function" then
+            if native.IsEnabled and not native:IsEnabled() then
+                print("Tu Farmeo Forever · Auctionator aún no permite otro escaneo.")
+                return
+            end
+            local ok = pcall(native.Click, native)
+            if ok then return end
+        end
         local label = native and native.GetText and native:GetText() or "Escaneo completo"
         print(("Tu Farmeo Forever: en la pestaña Auctionator, pulsa %q."):format(label))
     end)
@@ -148,6 +156,29 @@ end
 local function profile(spot)
     local localProfiles = _G.TuFarmeoForeverLocalMarket
     return localProfiles and localProfiles[spot.id] or spot.market
+end
+
+function market.lootList(spot, area)
+    local items, seen = {}, {}
+    local estimate = market.estimate(spot, area)
+    local model = estimate and estimate.model
+    local spec = profile(spot)
+    local function add(id)
+        if positiveInteger(id) and not seen[id] then
+            items[#items+1] = id
+            seen[id] = true
+        end
+    end
+    for _, item in ipairs(spec and spec.quotes or {}) do add(lootNames.quoteID(item)) end
+    for _, drop in ipairs(model and model.drops or {}) do add(drop[1]) end
+    return items
+end
+
+function market.lootPrice(id)
+    local name, vendor, quality, bind, link, texture = itemInfo({id=id})
+    local price, status
+    if name and isTradeable(quality, bind, false) then price, status = exactPrice(link) end
+    return lootNames.name(id, name) or name or ("Objeto #" .. id), texture, price, vendor, status
 end
 
 -- A fork may load on demand, change its API table or lack the scan callback.

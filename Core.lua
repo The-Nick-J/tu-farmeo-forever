@@ -100,7 +100,7 @@ local function guard(area, fn)
         report(area, result)
     end
 end
-local function panel(parent, w, h, name)
+local function panel(parent, w, h, name, backKind)
     local frame = CreateFrame("Frame", name, parent, "BackdropTemplate")
     frame:SetSize(w, h)
     frame:SetBackdrop({
@@ -110,6 +110,17 @@ local function panel(parent, w, h, name)
     })
     frame:SetBackdropColor(.025, .064, .083, .985)
     frame:SetBackdropBorderColor(.16, .42, .43)
+    if backKind or name and name ~= "TuFarmeoForeverMenu" and parent == UIParent then
+        local back = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+        back:SetSize(backKind == "hud" and 52 or 78, 22)
+        if backKind == "hud" then back:SetPoint("TOPLEFT", 9, -35)
+        elseif name == "TuFarmeoForeverMaterials" then back:SetPoint("TOPLEFT", 167, -10)
+        else back:SetPoint("TOPRIGHT", -35, -8) end
+        back:SetText("Volver")
+        back:SetScript("OnClick", function()
+            if addon.openMenu then frame:Hide(); addon.openMenu() end
+        end)
+    end
     return frame
 end
 
@@ -576,7 +587,7 @@ local function selectSpot(index, areaIndex, route)
 end
 
 local function buildHUD()
-    hud = panel(UIParent, hudWidth, hudHeight)
+    hud = panel(UIParent, hudWidth, hudHeight, nil, "hud")
     hud:SetBackdropColor(.022, .056, .075, .985)
     hud:SetBackdropBorderColor(.16, .48, .48)
     hud:SetFrameStrata("MEDIUM")
@@ -605,7 +616,7 @@ local function buildHUD()
         return t
     end
     plate(12, 6, 380, 57, .035, .09, .108)
-    addon.icon(hud, "compass", 16, 13, 42)
+    addon.icon(hud, "compass", 23, 8, 26)
     local eyebrow = makeLabel(hud, "GameFontHighlightSmall", 66, -10, 180)
     eyebrow:SetText(addon.access.starter and "INICIAL   /   NV. 1–20" or "TU FARMEO FOREVER   /   2.0")
     eyebrow:SetTextColor(.93, .74, .43)
@@ -810,7 +821,7 @@ local function currentMap()
 end
 
 local function buildSearch()
-    search = panel(UIParent, 470, 373)
+    search = panel(UIParent, 470, 373, nil, "search")
     search:SetPoint("CENTER")
     search:SetFrameStrata("DIALOG")
     search:EnableMouse(true)

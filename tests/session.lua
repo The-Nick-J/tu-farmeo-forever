@@ -201,14 +201,14 @@ AuctionatorConfigFrame = { ScanButton = {
 } }
 event("AUCTION_HOUSE_SHOW")
 local button = assert(market.scanButton)
-assert(button.parent == AuctionHouseFrame and button:GetText() == "Escanear con Auctionator")
+assert(button.parent == AuctionHouseFrame and button:GetText() == "Actualizar precios · Tu Farmeo Forever")
 event("AUCTION_HOUSE_CLOSED")
 event("AUCTION_HOUSE_SHOW")
 assert(market.scanButton == button)
 local oldRevision = market.revision
 button.scripts.OnClick()
-assert(tabClicks == 1 and nativeScans == 0 and market.revision == oldRevision)
-assert(messages[#messages]:find('pulsa "Escaneo completo"', 1, true))
+assert(tabClicks == 1 and nativeScans == 1 and market.revision == oldRevision)
+
 auctionUpdate()
 assert(market.revision == oldRevision + 1)
 event("AUCTION_HOUSE_CLOSED")

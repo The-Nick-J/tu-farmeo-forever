@@ -14,7 +14,7 @@ Funciona con el mapa normal y con OpenMap. Auctionator es opcional y se necesita
 - Pulsa el icono del minimapa para abrir **Top farmeos**, **Materiales**, **Buscar farmeos** o **Historial**. También puedes usar `/tf`, `/tf top`, `/tf materiales` y `/tf buscar`.
 - En el mapa, pasa el cursor por una zona para ver detalles; selecciónala para abrir su ficha o centrar el mapa.
 - Inicia una sesión desde una ruta para registrar monedas y botín. El HUD y el historial separan las monedas recogidas del valor estimado de los objetos.
-- En la casa de subastas, usa **Escanear con Auctionator** y comienza el escaneo desde la pestaña de Auctionator.
+- En la casa de subastas, pulsa **Actualizar precios · Tu Farmeo Forever**. En Top, usa la rueda sobre una ruta para recorrer su botín y comparar precios unitarios.
 
 El precio de subasta es una estimación: el addon no puede saber si un objeto se vendió. Algunas rutas o precios pueden estar incompletos durante la beta.
 
