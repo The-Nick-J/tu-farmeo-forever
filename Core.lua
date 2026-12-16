@@ -165,7 +165,7 @@ local function button(parent, title, width, x, y, callback)
     return b
 end
 
-local hudHeight, hudWidth = 260, 404
+local hudHeight, hudWidth = 321, 404
 local function hudButton(parent, title, width, x, y, primary, callback)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(width, 26)
@@ -190,7 +190,7 @@ local function hudButton(parent, title, width, x, y, primary, callback)
 end
 
 local hud, title, zoneLabel, details, timeValue, moneyValue, status, startButton, detailsButton
-local paceValue, goalLine, goalTrack, goalFill, pauseButton
+local paceValue, lootValue, goalLine, goalTrack, goalFill, pauseButton
 local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout, goalButton, goalPopup
 local showSearch, openSpotMap
 local detailsOpen, hudTicker = false, nil
@@ -205,7 +205,7 @@ end
 local reward, rewardCaption, rewardValue, rewardCoin, rewardGlow, motion
 local rewardParticles = {}
 local rewardPillars = {}
-local displayedCopper, rewardSerial = nil, 0
+local displayedCopper, displayedLoot, rewardSerial = false, false, 0
 local nextRewardSoundAt = 0
 local function coinText(copper, size, compact)
     local format = "%d |TInterface\\MoneyFrame\\UI-%sIcon:%d:%d|t"
@@ -221,10 +221,15 @@ local function coinText(copper, size, compact)
     return table.concat(parts, "  ")
 end
 
-local function displayCoins(copper)
-    if copper == displayedCopper then return end
-    displayedCopper = copper
-    setTextIfChanged(moneyValue, coinText(copper, 13, true))
+local function displayEarnings(coins, loot)
+    if coins ~= displayedCopper then
+        displayedCopper = coins
+        setTextIfChanged(moneyValue, coins and coinText(coins, 13, true) or "—")
+    end
+    if loot ~= displayedLoot then
+        displayedLoot = loot
+        setTextIfChanged(lootValue, loot and coinText(loot, 13, true) or "—")
+    end
 end
 
 local function playRewardSound(highlighted, force)
@@ -325,8 +330,9 @@ local function showReward(value, coins, streak, special, coinsSpecial)
             particle.texture:Show()
         end
     end
-    local target = (total.coins or 0) + (total.vendor or 0) + (total.auction or 0)
-    local from = math.min(displayedCopper or 0, target)
+    local target = total.coins or 0
+    local potential = (total.vendor or 0) + (total.auction or 0)
+    local from, fromLoot = math.min(displayedCopper or 0, target), math.min(displayedLoot or 0, potential)
     local step = 0
     local steps = highlighted and 30 or 12
     motion = C_Timer.NewTicker(.05, guard("Animación de botín", function()
@@ -347,7 +353,8 @@ local function showReward(value, coins, streak, special, coinsSpecial)
                 pillar:SetHeight(28 + ((index * 13) % 28) + 18 * pulse)
             end
         end
-        displayCoins(math.floor(from + (target - from) * fraction + .5))
+        displayEarnings(math.floor(from + (target - from) * fraction + .5),
+            math.floor(fromLoot + (potential - fromLoot) * fraction + .5))
         if highlighted then
             for _, particle in ipairs(rewardParticles) do
                 particle.age = particle.age + .05
@@ -421,7 +428,7 @@ local function refreshTimer(force)
     local lootPotentialCopper = total and ((total.vendor or 0) + (total.auction or 0)) or 0
     local copper = coinsCopper + lootPotentialCopper
     setTextIfChanged(timeValue, ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
-    if not motion then displayCoins(copper) end
+    if not motion then displayEarnings(total and coinsCopper or nil, total and lootPotentialCopper or nil) end
     local hourly = total and seconds >= 60 and copper * .36 / elapsed
     setTextIfChanged(paceValue, hourly and ("%.2f"):format(hourly) or "—")
     if not total or saved then pauseButton:Disable() else pauseButton:Enable() end
@@ -434,8 +441,6 @@ local function refreshTimer(force)
             or (total and "En curso" or "Lista para iniciar"))
     if partial then
         state = state .. " · Registro parcial"
-    elseif total and total.quantity > 0 and lootPotentialCopper > 0 then
-        state = state .. " · Botín ~" .. coinText(lootPotentialCopper, 10, true) .. " si lo vendes"
     end
     if saved and total.best then
         state = "Guardada · Mejor recompensa potencial " .. coinText(total.best, 12, true) .. (partial and " · Parcial" or "")
@@ -473,9 +478,9 @@ local function refreshTimer(force)
     if detailsOpen then
         local text = ("%s\n%s\n\n%s"):format(addon.enemyNames.targetText(spot), spot.loot, personalSummary)
         if total then
-            local hourly = elapsed >= 1 and (copper * .36 / elapsed) or 0
-            text = text .. ("\n\nMonedas recogidas %.4f · Vendedor %.4f · AH neta potencial %.4f\n%.2f oro/h potencial · %d objetos · %d sin valor"):format(
-                total.coins / 10000, total.vendor / 10000, total.auction / 10000, hourly, total.quantity, total.missing)
+            local hourlyText = hourly and ("%.2f oro/h potencial"):format(hourly) or "Oro/h disponible al minuto"
+            text = text .. ("\n\nMonedas recogidas %.4f · Vendedor %.4f · AH neta potencial %.4f\n%s · %d objetos · %d sin valor"):format(
+                total.coins / 10000, total.vendor / 10000, total.auction / 10000, hourlyText, total.quantity, total.missing)
         end
         if setTextIfChanged(details, text) or force then
             local height = hudHeight + details:GetStringHeight() + 8
@@ -625,30 +630,32 @@ local function buildHUD()
     zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 66, -46, 314)
     zoneLabel:SetMaxLines(1)
     zoneLabel:SetTextColor(.68, .72, .80)
-    local function card(x, caption, width, icon)
-        plate(x, 70, width, 58, .041, .106, .14)
-        plate(x, 70, width, 2, .09, .38, .37)
-        addon.icon(hud, icon, x + 8, 78, 14)
-        local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 26, -80, width - 28)
+    local function card(x, y, caption, width, icon)
+        plate(x, y, width, 58, .041, .106, .14)
+        plate(x, y, width, 2, .09, .38, .37)
+        addon.icon(hud, icon, x + 8, y + 8, 14)
+        local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 26, -y - 10, width - 28)
         captionLabel:SetText(caption)
         captionLabel:SetTextColor(.65, .72, .82)
-        return makeLabel(hud, "GameFontHighlightLarge", x + 8, -99, width - 14)
+        return makeLabel(hud, "GameFontHighlightLarge", x + 8, -y - 29, width - 14)
     end
-    timeValue = card(16, "TIEMPO", 92, "clock")
-    moneyValue = card(114, "TOTAL POTENCIAL", 164, "loot")
-    paceValue = card(284, "ORO/H EST.", 104, "top")
-    moneyValue:SetMaxLines(1)
+    moneyValue = card(16, 70, "MONEDAS RECOGIDAS", 183, "coin")
+    lootValue = card(205, 70, "BOTÍN SI LO VENDES", 183, "loot")
+    timeValue = card(16, 133, "TIEMPO ACTIVO", 183, "clock")
+    paceValue = card(205, 133, "ORO/H ESTIMADO", 183, "top")
+    for _, label in ipairs({moneyValue, lootValue, timeValue, paceValue}) do label:SetMaxLines(1) end
     moneyValue:SetTextColor(1, .83, .50)
+    lootValue:SetTextColor(.72, .82, .95)
     paceValue:SetTextColor(.44, .92, .79)
-    status = makeLabel(hud, "GameFontHighlightSmall", 16, -136, 372)
+    status = makeLabel(hud, "GameFontHighlightSmall", 16, -197, 372)
     status:SetMaxLines(1)
-    goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -156, 372)
+    goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -217, 372)
     goalLine:SetMaxLines(1)
     goalLine:SetTextColor(.68, .72, .80)
-    goalTrack = plate(16, 173, 372, 3, .15, .18, .24)
-    goalFill = plate(16, 173, 1, 3, .91, .67, .31)
+    goalTrack = plate(16, 234, 372, 3, .15, .18, .24)
+    goalFill = plate(16, 234, 1, 3, .91, .67, .31)
     goalFill:SetDrawLayer("ARTWORK")
-    details = makeLabel(hud, "GameFontHighlightSmall", 16, -190, 372)
+    details = makeLabel(hud, "GameFontHighlightSmall", 16, -251, 372)
     details:SetSpacing(3)
     local close = CreateFrame("Button", nil, hud, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -3, -2)

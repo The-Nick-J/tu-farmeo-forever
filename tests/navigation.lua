@@ -219,7 +219,7 @@ tick()
 assert(targetMap == 30)
 map.mapID = targetMap
 tick(); tick()
-assert(banner("Farmeo sin marca · Sin contorno"):IsVisible() and #visibleMarkers() == 0)
+assert(banner("Solo zona · sin punto confirmado"):IsVisible() and #visibleMarkers() == 0)
 closeTo(map.pan[1], 1)
 closeTo(map.pan[2], .5)
 closeTo(map.pan[3], .5)
@@ -296,10 +296,10 @@ tick()
 assert(worldCalls == 2 and mapChanges == changes)
 closeTo(worldTarget[1], .675)
 closeTo(worldTarget[2], .675)
-assert(not banner("Farmeo sin marca · Sin contorno"):IsVisible())
+assert(not banner("Solo zona · sin punto confirmado"):IsVisible())
 map.mapID, view.scale, view.scrollX, view.scrollY = 30, 1, .5, .5
 tick()
-assert(banner("Farmeo sin marca · Sin contorno"):IsVisible() and #visibleMarkers() == 0)
+assert(banner("Solo zona · sin punto confirmado"):IsVisible() and #visibleMarkers() == 0)
 
 -- An unsupported stitched target falls back to the requested base zone.
 rects[20] = nil

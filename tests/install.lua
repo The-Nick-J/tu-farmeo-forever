@@ -274,5 +274,5 @@ for _, level in ipairs({1, 30, 60}) do
 end
 UnitLevel = originalLevel
 assert(#messages == beforeMessages, messages[#messages])
-assert(iterations==84)
+assert(iterations==3 * #addon.materials.catalog and #addon.materials.catalog >= 28)
 io.write(("OK: %d pantallas reales de Materiales en escenarios sin AH o profesión\n"):format(iterations))
