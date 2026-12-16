@@ -32,6 +32,45 @@ materials.catalog = {
     {4234, "Cuero pesado", "Heavy Leather", "Desuello"},
     {4304, "Cuero grueso", "Thick Leather", "Desuello"},
     {8170, "Cuero basto", "Rugged Leather", "Desuello"},
+    {6889, "Huevo pequeño", "Small Egg", "Invierno", "Huevos pequeños"},
+    {8150, "Sal de roca", "Deeprock Salt", "Invierno", "Rock Salt"},
+    {17202, "Bola de nieve", "Snowball", "Invierno", "Bolas de nieve"},
+}
+
+-- Winter Veil, WoW Forever. Calendar dates are a discovery hint, not a live spawn check.
+-- https://worldofwarcraft.blizzard.com/en-gb/news/24315750
+-- https://www.wowhead.com/forever/es/guide/holidays/feast-of-winter-veil
+materials.winter = {
+    [6889] = {hint = "5 galletas · 5 huevos + 5 especias festivas. Compra la leche en una posada.",
+        words = "galletas jengibre especias leche ponche cooking gingerbread"},
+    [8150] = {hint = "Acebo · 1 sal de roca para la entrega tras rescatar a Metzen. Cocina 300.",
+        words = "acebo metzen holly"},
+    [17202] = {hint = "Nieve de Vacaciones en Alterac. También se vende en los puestos festivos.",
+        words = "nieve vacaciones alterac snow"},
+}
+
+function materials.winterSeason()
+    local calendar = C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime
+    if type(calendar) ~= "function" then return false end
+    local ok, now = pcall(calendar)
+    if not ok or type(now) ~= "table" or type(now.monthDay) ~= "number" then return false end
+    return (now.year == 2026 and now.month == 12 and now.monthDay >= 15)
+        or (now.year == 2027 and now.month == 1 and now.monthDay <= 2)
+end
+
+local winterRoutes = {
+    {id = "material-huevo-mulgore", map = 1412, zone = "Mulgore", name = "Aves de las llanuras",
+        target = "Busca las aves carroñeras de nivel 7 a 9 cerca de 45, 47.", loot = "Huevo pequeño",
+        materialNPCs = {2970}, minLevel = 7, mobLevels = {min = 7, max = 9}, materialOnly = true,
+        nodePoint = {.45, .47}},
+    {id = "material-huevo-poniente", map = 1436, zone = "Páramos de Poniente", name = "Carroñeros jóvenes",
+        target = "Recorre los campos cerca de 53, 39 y busca aves de nivel 10 a 11.", loot = "Huevo pequeño",
+        materialNPCs = {199}, minLevel = 10, mobLevels = {min = 10, max = 11}, materialOnly = true,
+        nodePoint = {.53, .39}},
+    -- https://azeroth.wiki/forever/map/alterac-mountains/holiday-snow
+    {id = "material-nieve-alterac", map = 1416, zone = "Montañas de Alterac", name = "Nieve de Vacaciones",
+        target = "Durante el festival busca montones de nieve en torno a 44, 49. Hay ogros cerca.",
+        loot = "Bola de nieve", materialOnly = true, seasonalNode = 17202, nodePoint = {.44, .492}},
 }
 function materials.name(itemID)
     for _, item in ipairs(materials.catalog) do if item[1]==itemID then return item[2] end end
@@ -231,14 +270,46 @@ function materials.nodeScenario(gathering, skill, itemID, context, map)
 end
 
 function materials.addGatheringZones(spots, nodeRows)
-    local represented = {}
-    for _, spot in ipairs(spots) do if spot.id:match("^gather%-") then represented[spot.map] = true end end
+    local represented, minimum = {}, {}
+    local existing = {}
+    for _, spot in ipairs(spots) do
+        if spot.id:match("^swiftthistle%-") then
+            for _, row in ipairs(nodeRows or {}) do
+                if row[1] == 2452 and row[2] == spot.map then
+                    local trace, path = {}, row[4][1][3]
+                    for i = 1, math.min(12, #path) do
+                        local key = path[i]
+                        trace[i] = {(math.floor(key / 100) + .5) / 100, (key % 100 + .5) / 100}
+                    end
+                    if trace[1] then spot.nodePoint = {trace[1][1], trace[1][2], trace = trace} end
+                    break
+                end
+            end
+        end
+        existing[spot.id] = true
+        if spot.id == "badlands-elementales" and spot.materialSplit then spot.materialSplit[8150] = true end
+        local sample = (_G.TuFarmeoForeverMaterialDrops or {})[spot.id]
+        if sample and sample.focus and (spot.id == "condores" or spot.id == "material-dalaran-tierra"
+            or spot.id == "material-badlands-menores" or spot.id == "material-badlands-mayores") then
+            spot.nodePoint = {sample.focus[1], sample.focus[2]}
+        end
+    end
+    for _, route in ipairs(winterRoutes) do
+        if not existing[route.id] then spots[#spots + 1] = route end
+    end
+    for _, spot in ipairs(spots) do
+        if spot.id:match("^gather%-") then represented[spot.map] = true end
+        if spot.map and positive(spot.minLevel) and not spot.profession and not spot.entranceNames then
+            minimum[spot.map] = math.min(spot.minLevel, minimum[spot.map] or math.huge)
+        end
+    end
     for _, row in ipairs(nodeRows or {}) do
         local zone = row[2]
-        if not represented[zone] then
+        local starter = addon.access and addon.access.starter
+        if not represented[zone] and (not starter or minimum[zone] and minimum[zone] <= addon.access.limit) then
             spots[#spots + 1] = {id = "gather-material-zone-" .. zone, name = row[3], zone = row[3], map = zone,
                 target = "Registra una vuelta de recolección. Detén la sesión al terminar.", loot = "Recolección",
-                materialOnly = true}
+                materialOnly = true, minLevel = starter and minimum[zone] or nil}
             represented[zone] = true
         end
     end
@@ -253,7 +324,8 @@ function materials.nodeContext(spots, nodeRows, itemID)
         if spot.id:match("^gather%-") then represented[spot.map] = spot end
     end
     for _, row in ipairs(nodeRows or {}) do
-        if row[1] == itemID then
+        -- In the starter view, only use gathering routes retained by the catalog filter.
+        if row[1] == itemID and (represented[row[2]] or not (addon.access and addon.access.starter)) then
             local zone, tiers = row[2], row[4]
             local route = represented[zone]
             if not route then
@@ -307,14 +379,15 @@ function materials.rank(spots, itemID, context)
             profile = classic[spot.id]
             drop, historic = expectedDrops(profile, itemID), true
         end
-        local levelInfo, gathering = levels[spot.id], nodes[spot.id]
+        local levelInfo, gathering = levels[spot.id] or spot.mobLevels, nodes[spot.id]
+        local snow = spot.seasonalNode == itemID and spot.nodePoint
         local skin = skinProfiles[spot.id] and skinProfiles[spot.id][itemID]
         local isLeather = catalogCategory[itemID] == "Desuello"
         -- Discard regular corpse-loot leather rows. They are not observations of
         -- skinning and can't explain the material's throughput.
         if isLeather then drop, chance = nil, nil end
         local group = spot.groupSuggested or spot.entranceNames or spot.elite or levelInfo and levelInfo.elite
-        if (drop or gathering or skin) and not (spot.materialSplit and spot.materialSplit[itemID]) and routeFits(spot, profile, levelInfo, context) then
+        if (drop or gathering or skin or snow) and not (spot.materialSplit and spot.materialSplit[itemID]) and routeFits(spot, profile, levelInfo, context) then
             -- Carry the skill-tracking schema into the existing measurement path,
             -- but never treat a skinned corpse as a gathering-node position.
             local scope = gathering or (skin and {profession = "Desuello", skillMin = 1})
@@ -356,8 +429,19 @@ function materials.rank(spots, itemID, context)
                 if number(gatherSkill) and gatherSkill < 1 then row.blocked = "Requiere aprender Desuello" end
             end
             local insufficient = gathering and number(gatherSkill) and positive(gathering.skillMin) and gatherSkill < gathering.skillMin
-            if rate ~= nil and not insufficient then
+            if snow then
+                row.point, row.pointKind, row.source = snow, "seasonal", "Azeroth Wiki · Forever"
+                row.basis = "seasonal"
+                local min = context.mapMin and context.mapMin(spot.map)
+                if positive(min) and context.level + 3 < min then
+                    row.blocked = ("Zona sobre tu nivel (recom. %d+)"):format(math.floor(min))
+                end
+            end
+            if rate ~= nil and not insufficient and not row.blocked then
                 row.basis, row.rankScore = "personal", rate
+            elseif snow then
+                -- A known snow pile alone cannot establish snowballs per hour.
+                row.basis = "seasonal"
             elseif skin then
                 row.basis = "skinning"
                 row.sample = skin[2]

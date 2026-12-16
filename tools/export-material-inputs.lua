@@ -5,6 +5,7 @@ dofile("Data/LocalCatalog.lua")
 dofile("Data/OnlineDrops.lua")
 dofile("Data/ClassicReference.lua")
 assert(loadfile("Materials.lua"))("TuFarmeoForever", addon)
+addon.materials.addGatheringZones(TuFarmeoForeverLocalCatalog, {})
 for _, item in ipairs(addon.materials.catalog) do print(("item\t%d"):format(item[1])) end
 local maps, routeIDs, overrides = {}, {}, {}
 for _, route in ipairs(addon.spots) do maps[route.id] = route.map end

@@ -40,11 +40,23 @@ local function localizeSpot(spot)
     local name = lootNames.localize(spot.name)
     local target = lootNames.localize(spot.target)
     local loot = lootNames.localize(spot.loot)
-    if name == spot.name and target == spot.target and loot == spot.loot then return spot end
+    local focus = (_G.TuFarmeoForeverCombatFocus or {})[spot.id]
+    local model = (_G.TuFarmeoForeverOnlineDrops or {})[spot.id]
+        or (_G.TuFarmeoForeverClassicDrops or {})[spot.id]
     local localized = {}
     for key, value in pairs(spot) do localized[key] = value end
     localized.name, localized.target, localized.loot = name, target, loot
-    localized.keywords = table.concat({spot.keywords or "", spot.name, spot.loot}, " ")
+    if focus and focus.map == spot.map and not spot.entranceNames and not spot.materialOnly then
+        localized.openWorldCombat = true
+        localized.combatFocus = focus
+        local band = (_G.TuFarmeoForeverCombatLevels or {})[spot.id]
+        if not localized.minLevel and band then localized.minLevel = band.min end
+    end
+    local ids = model and (model.npcs or model.enemyIDs) or spot.enemyIDs
+    local enemies = addon.enemyNames and addon.enemyNames.list(ids)
+    localized.keywords = table.concat({spot.keywords or "", spot.name, spot.loot,
+        model and model.targets or "", enemies or ""}, " ")
+    localized.searchText = normalize(table.concat({name, spot.zone, loot, target, localized.keywords}, " "))
     return localized
 end
 
@@ -88,7 +100,8 @@ function catalog.search(spots, query, level, itemLevel, class, map, personalRate
     for word in normalized:gmatch("%S+") do words[#words + 1] = word end
     for index, spot in ipairs(spots) do
         if not spot.materialOnly and (not map or spot.map == map) then
-            local haystack = normalize(table.concat({spot.name, spot.zone, spot.loot, spot.keywords or ""}, " "))
+            local haystack = spot.searchText or normalize(table.concat({spot.name, spot.zone, spot.loot,
+                spot.target or "", spot.keywords or ""}, " "))
             local matches = true
             for _, word in ipairs(words) do
                 if not haystack:find(word, 1, true) then matches = false; break end

@@ -3,13 +3,13 @@ local hover = {}
 addon.hover = hover
 
 local palette = {
-    gold = {1, .81, .44},
+    gold = {1, .83, .49},
     text = {.92, .91, .88},
     muted = {.70, .72, .76},
-    accent = {.56, .73, .88},
+    accent = {.47, .88, .77},
     warning = {.97, .71, .43},
-    rule = {.38, .32, .23, .85},
-    tile = {.12, .12, .16, 1},
+    rule = {.24, .32, .4, .85},
+    tile = {.078, .108, .155, 1},
 }
 local icons = {
     map = "Interface\\Icons\\INV_Misc_Map_01",
@@ -20,6 +20,9 @@ local icons = {
     coin = "Interface\\MoneyFrame\\UI-GoldIcon",
 }
 local frame, owner
+for key, path in pairs(addon.icons or {}) do
+    if icons[key] then icons[key] = path end
+end
 local labels, textures = {}, {}
 local labelCount, textureCount = 0, 0
 local padding = 14
@@ -35,8 +38,8 @@ local function build()
         edgeSize = 13,
         insets = {left = 3, right = 3, top = 3, bottom = 3},
     })
-    frame:SetBackdropColor(.055, .057, .077, .99)
-    frame:SetBackdropBorderColor(.66, .54, .35, .98)
+    frame:SetBackdropColor(.045, .055, .073, .99)
+    frame:SetBackdropBorderColor(.29, .34, .43, .98)
     frame:Hide()
 end
 
@@ -118,10 +121,21 @@ local function metric(title, amountGold, path, x, top, width)
         x + 6, top + 23, width - 12)
 end
 
-local function marketBlock(top, width, spot)
-    local estimate = addon.market.estimate(spot)
-    if not estimate then return top end
+local function marketBlock(top, width, spot, area, rank)
+    local estimate = rank and rank.value or addon.market.estimate(spot, area)
     local inner = width - padding * 2
+    if rank and rank.personal then
+        local note = rank.preliminary and "TU DATO PRELIMINAR" or "TU HISTORIAL"
+        top = top + label(note .. "   ·   Precios actuales", "GameFontNormalSmall", palette.accent,
+            padding, top, inner) + 5
+        icon(icons.coin, padding, top, 18)
+        top = top + label(amount(rank.total) .. " oro/h potencial", "GameFontNormalLarge",
+            palette.gold, padding + 24, top, inner - 24) + 8
+        top = top + label(("%d sesiones · %.1f min activos · Botín revalorizado"):format(rank.sessions,
+            rank.personalSeconds / 60), "GameFontHighlightSmall", palette.muted, padding, top, inner) + 8
+        return rule(top, width)
+    end
+    if not estimate then return top end
     local model = estimate.model
     if not model or (estimate.known == 0 and estimate.copper <= 0) then
         top = top + label(model and "Precios de botín pendientes" or "Botín sin muestra pública",
@@ -135,8 +149,11 @@ local function marketBlock(top, width, spot)
         return top + 3
     end
 
-    local total = estimate.copper + estimate.vendor + estimate.auction
-    local reference = model.classic and "CLASSIC 1.12 · REFERENCIA" or "FOREVER · ESTIMACIÓN"
+    local adjusted = rank and rank.pace and model.pace and model.pace > 0
+    local factor = adjusted and rank.pace / model.pace or 1
+    local total = (estimate.copper + estimate.vendor + estimate.auction) * factor
+    local reference = model.classic and "CLASSIC 1.12" or "FOREVER"
+    reference = reference .. (adjusted and "   ·   AJUSTADO AL NIVEL" or "   ·   REFERENCIA")
     top = top + label(reference, "GameFontNormalSmall", model.classic and palette.warning or palette.accent,
         padding, top, inner) + 5
     icon(icons.coin, padding, top + 2, 18)
@@ -144,24 +161,23 @@ local function marketBlock(top, width, spot)
         padding + 24, top, inner - 24) + 9
 
     local cell = (inner - 12) / 3
-    metric("Monedas", estimate.copper, icons.coin, padding, top, cell)
-    metric("Vendedor", estimate.vendor, icons.vendor, padding + cell + 6, top, cell)
-    metric("Subasta neta", estimate.auction, icons.auction, padding + (cell + 6) * 2, top, cell)
+    metric("Monedas", estimate.copper * factor, icons.coin, padding, top, cell)
+    metric("Vendedor", estimate.vendor * factor, icons.vendor, padding + cell + 6, top, cell)
+    metric("Subasta neta", estimate.auction * factor, icons.auction, padding + (cell + 6) * 2, top, cell)
     top = top + 50
 
-    local pace = ("%d %s/h"):format(model.pace, model.skinning and "desuellos" or "bajas")
-    local basis = model.classic and "Referencia histórica · sin muestra de Forever"
-        or model.sample and (("%d saqueos%s"):format(model.sample, model.sample < 30 and " · muestra pequeña" or ""))
-        or "Muestra de botín sin confirmar"
-    top = top + label(pace .. " de referencia · " .. basis,
+    local pace = ("%.0f %s/h"):format(adjusted and rank.pace or model.pace, model.skinning and "desuellos" or "bajas")
+    local sample = model.opened or model.sample
+    local basis = model.classic and "Sin muestra de Forever"
+        or sample and sample > 0 and ("%d saqueos%s"):format(sample, sample < 30 and " · muestra pequeña" or "")
+        or "Sin muestra confirmada"
+    top = top + label(pace .. (adjusted and (" · %.0f%% recuperación"):format(rank.recovery * 100) or " de referencia") .. " · " .. basis,
         "GameFontHighlightSmall", palette.muted, padding, top, inner) + 4
 
     local flags = {}
     if estimate.missing > 0 then flags[#flags + 1] = ("%d sin precio · parcial"):format(estimate.missing) end
-    if model.sample and model.sample > 0 then
-        local confidence = model.sample < 15 and "baja" or model.sample < 50 and "media" or "alta"
-        flags[#flags + 1] = ("Muestra %d · confianza %s"):format(model.sample, confidence)
-    end
+    if rank and rank.difficulty then flags[#flags + 1] = "Combate exigente" end
+    if rank and rank.crowded then flags[#flags + 1] = "Zona concurrida" end
     if model.skinning then flags[#flags + 1] = "Requiere Desuello" end
     if model.containers then flags[#flags + 1] = "Incluye almejas" end
     if #flags > 0 then
@@ -186,12 +202,12 @@ local function position(width, height)
     frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 end
 
-function hover.show(source, spot, area, personal, map)
+function hover.show(source, spot, area, personal, map, rank)
     if not frame then build() end
     labelCount, textureCount = 0, 0
-    local width = math.min(372, UIParent:GetWidth() - 16)
+    local width = math.min(394, UIParent:GetWidth() - 16)
     local inner = width - padding * 2
-    rect(palette.rule, padding, 5, inner, 1)
+    rect(palette.gold, padding, 5, 36, 2)
     borderedIcon(icons.map, padding, 15, 35)
     local x = padding + 45
     local heading = label(spot.name, "GameFontNormalLarge", palette.gold, x, 15, width - x - padding)
@@ -199,12 +215,15 @@ function hover.show(source, spot, area, personal, map)
         "GameFontHighlightSmall", palette.muted, x, 19 + heading, width - x - padding)
     local top = rule(math.max(56, 25 + heading + sub), width)
     local model, hasAuction
-    top, model, hasAuction = marketBlock(top, width, spot)
+    top, model, hasAuction = marketBlock(top, width, spot, area, rank)
     if model then top = rule(top, width) end
-    top = detail("Objetivo", addon.enemyNames.targetText(spot), icons.target, top, width)
+    local sectors = (_G.TuFarmeoForeverCombatLevels or {})[spot.id]
+    local sector = sectors and sectors.areas and sectors.areas[area]
+    local objective = sector and sector.name or addon.enemyNames.targetText(spot)
+    top = detail("Objetivo", objective, icons.target, top, width)
     top = detail("Botín", spot.loot, icons.loot, top, width)
-    if personal ~= nil then
-        top = top + label("Tu historial · " .. amount(personal) .. " oro/h", "GameFontNormalSmall",
+    if personal ~= nil and not (rank and rank.personal) then
+        top = top + label("Historial de la ruta · " .. amount(personal) .. " oro/h", "GameFontNormalSmall",
             palette.accent, padding, top, inner) + 8
     end
     if model then

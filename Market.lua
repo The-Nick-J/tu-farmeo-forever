@@ -9,7 +9,7 @@ local auctionCommissionDivisor = 20
 local maxAuctionAge = 3
 local maxIntExact = 9007199254740991
 local auctionRegistered
-local function validCopper(value)
+local function positiveInteger(value)
     return type(value) == "number" and value > 0 and value <= maxIntExact and value % 1 == 0
 end
 local requestedItems, cache, itemRevisions = {}, {}, {}
@@ -40,16 +40,19 @@ function market.netAuctionCopper(gross)
     return gross - math.ceil(gross / auctionCommissionDivisor)
 end
 
-local function freshPrice(suffix, item)
+local function exactPrice(itemLink)
     local api = auctionAPI()
-    if suffix ~= "ItemLink" or not (api and type(api.GetAuctionAgeByItemLink) == "function"
-        and type(api.IsAuctionDataExactByItemLink) == "function") then return end
-    if auctionCall("IsAuctionDataExactByItemLink", item) ~= true then return end
-    local price = auctionCall("GetAuctionPriceBy" .. suffix, item)
-    if type(price) ~= "number" or price <= 0 or price >= math.huge or price ~= price then return end
-    local age = auctionCall("GetAuctionAgeByItemLink", item)
-    if type(age) ~= "number" or age < 0 or age > maxAuctionAge or age ~= age then return end
-    return market.netAuctionCopper(price)
+    if not (api and type(api.GetAuctionAgeByItemLink) == "function"
+        and type(api.GetAuctionPriceByItemLink) == "function"
+        and type(api.IsAuctionDataExactByItemLink) == "function") then return nil, "unavailable" end
+    if type(itemLink) ~= "string" or itemLink == "" then return nil, "no_item_link" end
+    if auctionCall("IsAuctionDataExactByItemLink", itemLink) ~= true then return nil, "no_exact_price" end
+    local price = auctionCall("GetAuctionPriceByItemLink", itemLink)
+    if not positiveInteger(price) then return nil, "no_price" end
+    local age = auctionCall("GetAuctionAgeByItemLink", itemLink)
+    if type(age) ~= "number" or age < 0 or age >= math.huge or age ~= age then return nil, "not_current" end
+    if age > maxAuctionAge then return nil, "not_current", age end
+    return price, "current", age
 end
 
 -- Commodity price per unit, separate from the vendor fallback used in loot valuation.
@@ -57,7 +60,7 @@ function market.materialQuote(itemID)
     local api = auctionAPI()
     if not (api and type(api.GetAuctionPriceByItemID) == "function") then return {status = "unavailable"} end
     local price = auctionCall("GetAuctionPriceByItemID", itemID)
-    if not validCopper(price) then return {status = "missing"} end
+    if not positiveInteger(price) then return {status = "missing"} end
     local age = auctionCall("GetAuctionAgeByItemID", itemID)
     if type(age) ~= "number" or age < 0 or age >= math.huge or age ~= age then
         return {status = "unknownAge", unit = price}
@@ -65,15 +68,22 @@ function market.materialQuote(itemID)
     return {status = age <= maxAuctionAge and "current" or "stale", unit = price, age = age}
 end
 
+local function requestItem(id, attempt)
+    requestedItems[id] = attempt
+    C_Item.RequestLoadItemDataByID(id)
+end
+
 local function itemInfo(item)
     local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-    local info = getInfo and {getInfo(item.link or item.id)} or {}
+    local link = type(item.link) == "string" and item.link ~= "" and item.link or nil
+    local id = item.id or (link and tonumber(link:match("item:(%d+)")))
+    if not link and not positiveInteger(id) then return end
+    local info = getInfo and {getInfo(link or id)} or {}
     local itemName = plain(info[1])
-    if not itemName and C_Item and C_Item.RequestLoadItemDataByID and not requestedItems[item.id] then
-        requestedItems[item.id] = true
-        C_Item.RequestLoadItemDataByID(item.id)
+    if not itemName and positiveInteger(id) and C_Item and C_Item.RequestLoadItemDataByID and not requestedItems[id] then
+        requestItem(id, 1)
     end
-    return itemName, plain(info[11]), plain(info[3]), plain(info[14]), plain(info[2])
+    return itemName, plain(info[11]), plain(info[3]), plain(info[14]), link or plain(info[2])
 end
 
 local function isTradeable(quality, bindType, fallback)
@@ -88,14 +98,15 @@ local function itemValue(item, sampleVendor)
     if type(vendor) ~= "number" then vendor = sampleVendor end
     local auction
     if not item.vendorOnly and isTradeable(quality, bindType, item.tradeable == true) then
-        auction = freshPrice("ItemLink", item.link or clientLink)
+        local gross = exactPrice(clientLink)
+        auction = gross and market.netAuctionCopper(gross)
     end
     if auction and auction > (vendor or 0) then return auction, true, itemName end
     return vendor, false, itemName
 end
 
 function market.sessionQuote(item)
-    local name, vendor, quality, bindType = itemInfo(item)
+    local name, vendor, quality, bindType, clientLink = itemInfo(item)
     local quote = { tradeable = isTradeable(quality, bindType, false), auctionStatus = "unavailable" }
     if type(vendor) == "number" and vendor >= 0 and vendor < math.huge then
         quote.vendorUnitCopper = vendor
@@ -104,24 +115,10 @@ function market.sessionQuote(item)
         quote.auctionStatus = "item_pending"
         return quote
     end
-    local api = auctionAPI()
-    if not (api and api.GetAuctionPriceByItemLink and api.GetAuctionAgeByItemLink and api.IsAuctionDataExactByItemLink) then
-        return quote
-    end
-    -- The link API can fall back to a generic item price. Require Auctionator's exact-data check.
-    if auctionCall("IsAuctionDataExactByItemLink", item.link) ~= true then
-        quote.auctionStatus = "no_exact_price"
-        return quote
-    end
-    local price = auctionCall("GetAuctionPriceByItemLink", item.link)
-    local age = auctionCall("GetAuctionAgeByItemLink", item.link)
-    if type(age) == "number" and age >= 0 and age < math.huge then quote.auctionAgeDays = age end
-    if type(price) ~= "number" or price <= 0 or price >= math.huge or price % 1 ~= 0 then
-        quote.auctionStatus = "no_price"
-    elseif not quote.auctionAgeDays or quote.auctionAgeDays > maxAuctionAge then
-        quote.auctionStatus = "not_current"
+    if quote.tradeable then
+        quote.auctionUnitCopper, quote.auctionStatus, quote.auctionAgeDays = exactPrice(clientLink)
     else
-        quote.auctionUnitCopper, quote.auctionStatus = price, "current"
+        quote.auctionStatus = "not_tradeable"
     end
     return quote
 end
@@ -181,11 +178,20 @@ function market.init(report)
             scanShortcut()
         elseif event == "ADDON_LOADED" then
             if id == "Auctionator" then attachAuctionator(); market.invalidate() end
-        elseif plain(id) and requestedItems[id] == true and plain(success) then
-            requestedItems[id] = "loaded"
-            itemRevisions[id] = (itemRevisions[id] or 0) + 1
-            cache = {}
-            market.revision = market.revision + 1
+        elseif plain(id) and requestedItems[id] then
+            local attempt = requestedItems[id]
+            if plain(success) then
+                requestedItems[id] = nil
+                itemRevisions[id] = (itemRevisions[id] or 0) + 1
+                cache = {}
+                market.revision = market.revision + 1
+            elseif type(attempt) == "number" and attempt < 3 and C_Timer and C_Timer.After then
+                -- Both item events may report the same failure. Queue only one retry.
+                requestedItems[id] = "waiting"
+                C_Timer.After(attempt * 2, function()
+                    if requestedItems[id] == "waiting" then requestItem(id, attempt + 1) end
+                end)
+            end
         end
     end)
     attachAuctionator()
@@ -206,13 +212,16 @@ function market.auctionatorAvailable()
     return api and type(api.GetAuctionPriceByItemID) == "function"
 end
 
-function market.estimate(spot)
+function market.estimate(spot, areaIndex)
     local profiles = _G.TuFarmeoForeverOnlineDrops
     local classic = _G.TuFarmeoForeverClassicDrops
     local model = profiles and profiles[spot.id] or classic and classic[spot.id]
     local spec = profile(spot)
     if not spec and not model then return end
-    local hit = cache[spot.id]
+    local sector = model and model.areas and model.areas[areaIndex]
+    model = sector or model
+    local key = sector or spot.id
+    local hit = cache[key]
     local now = GetTime()
     if hit and now - hit.time < 10 then return hit.value end
     local data = {vendor = 0, auction = 0, copper = 0, missing = 0, known = 0, model = model}
@@ -225,7 +234,7 @@ function market.estimate(spot)
                 local field = auction and "auction" or "vendor"
                 data[field] = data[field] + price * drop[2] * factor
                 data.known = data.known + 1
-            else
+            elseif price ~= 0 or drop[4] ~= false then
                 data.missing = data.missing + 1
             end
         end
@@ -242,6 +251,6 @@ function market.estimate(spot)
             end
         end
     end
-    cache[spot.id] = {time = now, value = data}
+    cache[key] = {time = now, value = data}
     return data
 end

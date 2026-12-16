@@ -142,25 +142,6 @@ function navigation.mapAction(prepare, report)
     end
 end
 
-local function measuredPace(sessions, character, level)
-    if not character then return end
-    local seconds, kills, recovery, count = 0, 0, 0, 0
-    for _, session in ipairs(sessions or {}) do
-        local sample = session.combat
-        if session.manual ~= false and type(sample) == "table" and sample.character == character and sample.level == level
-            and finite(session.seconds) and session.seconds > 0
-            and finite(sample.kills) and sample.kills >= 0 and sample.kills % 1 == 0
-            and finite(sample.recovery) and sample.recovery >= 0 and sample.recovery < session.seconds then
-            seconds = seconds + session.seconds
-            kills = kills + sample.kills
-            recovery = recovery + sample.recovery
-            count = count + 1
-        end
-    end
-    if count > 0 then
-        return kills * 3600 / seconds, recovery / seconds, count
-    end
-end
 
 local function estimatedPace(reference, margin)
     -- The reference is a ceiling for the estimate. The upper enemy level avoids assuming an easy mix.
@@ -173,37 +154,42 @@ end
 function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessions, character, personalRate,
     includeProfessions, isCrowded, professionStatus)
     local results, unscored = {}, {}
+    local starterLimit = addon.access and addon.access.starter and (addon.access.limit or 20)
     for index, spot in ipairs(spots) do
         local enemies = levels[spot.id]
         local areas = enemies and enemies.areas
         local firstArea, lastArea = areas and 1 or 0, areas and #areas or 0
         if firstArea == 0 then firstArea, lastArea = 0, 0 end
         local minimum = spot.minLevel or 0
-        local value = estimate(spot)
-        local model = value and value.model
-        local hasPersonal, personalGPH, personalCount, personalSeconds
-        -- The session identifies the route, not any one sector.
-        if personalRate and firstArea == 0 then
-            personalGPH, personalCount, personalSeconds = personalRate(spot, level, class)
-            hasPersonal = finite(personalGPH) and personalGPH >= 0 and personalCount and personalCount > 0
-        end
-        local requiresProfession = spot.profession or model and model.skinning
+        local visible = not spot.materialOnly and minimum <= level and (not starterLimit or minimum <= starterLimit)
+        local routeValue = visible and estimate(spot) or nil
+        local routeModel = routeValue and routeValue.model
+        local requiresProfession = spot.profession or routeModel and routeModel.skinning
         local professionFit = not requiresProfession or not includeProfessions or not professionStatus
             or professionStatus(spot.profession or "desuello") ~= false
-        if not spot.materialOnly and minimum <= level and (includeProfessions or not requiresProfession)
+        if visible and (includeProfessions or not requiresProfession)
             and professionFit
             and not (spot.groupSuggested or spot.entranceNames or spot.elite)
             and not (enemies and enemies.elite)
             and (not spot.recommendedClass or spot.recommendedClass == class)
             and (not spot.minItemLevel or itemLevel and itemLevel >= spot.minItemLevel) then
+            -- Personal history belongs to the route, never to an arbitrary sector.
+            local personalGPH, personalCount, personalSeconds
+            if personalRate and firstArea == 0 then
+                personalGPH, personalCount, personalSeconds = personalRate(spot, level, class)
+            end
+            local hasPersonal = finite(personalGPH) and personalGPH >= 0 and finite(personalCount)
+                and personalCount > 0 and finite(personalSeconds) and personalSeconds > 0
             for areaIndex = firstArea, lastArea do
                 local area = areaIndex > 0 and areas[areaIndex]
                 local areaMinimum = area and area.min or (spot.areaMinLevels and spot.areaMinLevels[areaIndex]) or minimum
                 local areaEnemies = area or enemies
-                if areaMinimum <= level then
+                if areaMinimum <= level and (not starterLimit or areaMinimum <= starterLimit) then
+                    local value = area and routeModel and routeModel.areas and estimate(spot, areaIndex) or routeValue
+                    local model = value and value.model
                     local entry = {index = index, spot = spot, enemies = areaEnemies, value = value,
                         areaIndex = areaIndex > 0 and areaIndex or nil, areaName = area and area.name,
-                        requirement = requiresProfession, sample = model and model.sample,
+                        requirement = requiresProfession, sample = model and (model.opened or model.sample),
                         source = model and model.source, classic = model and model.classic or enemies and enemies.historical}
                     entry.professionUnknown = requiresProfession and includeProfessions and professionStatus
                         and professionStatus(spot.profession or "desuello") == nil
@@ -216,13 +202,20 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
                     local hasLoot = finite(modelValue) and modelValue > 0
                     if hasPersonal then
                         entry.total, entry.personal, entry.sessions, entry.personalSeconds = personalGPH, true, personalCount, personalSeconds
-                        entry.difficulty = false
+                        entry.preliminary = personalSeconds < 300
+                        -- Compare gold/h inside each evidence band. A short or empty
+                        -- run must not displace every established route by default.
+                        entry.evidenceRank = personalGPH == 0 and 0 or (entry.preliminary and 1 or 2)
+                        entry.difficulty = hasLevels and level - areaEnemies.max <= 1
                         results[#results + 1] = entry
                     elseif hasLevels and hasReference and hasLoot then
                         local margin = level - areaEnemies.max
                         local pace, recovery = estimatedPace(reference, margin)
                         entry.pace, entry.recovery = pace, recovery
                         entry.total = modelValue / reference * pace
+                        local sample = entry.sample
+                        entry.unverified = not finite(sample) or sample <= 0
+                        entry.evidenceRank = entry.unverified and 0 or (sample >= 30 and 2 or 1)
                         entry.difficulty = margin <= 1
                         results[#results + 1] = entry
                     else
@@ -239,7 +232,9 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
     end
     table.sort(results, function(a, b)
         if a.crowded ~= b.crowded then return not a.crowded end
+        if a.evidenceRank ~= b.evidenceRank then return a.evidenceRank > b.evidenceRank end
         if a.total ~= b.total then return a.total > b.total end
+        if a.index == b.index then return (a.areaIndex or 0) < (b.areaIndex or 0) end
         return a.index < b.index
     end)
     local ranked = #results
@@ -291,7 +286,31 @@ end
 
 local function journalMoney(value)
     local copper = finite(value) and math.max(0, math.floor(value)) or 0
-    return ("%d o %02d p %02d c"):format(math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100)
+    local function unit(n, kind)
+        return ("%d|TInterface\\MoneyFrame\\UI-%sIcon:12:12:1:0|t"):format(n, kind)
+    end
+    local parts = {}
+    if copper >= 10000 then parts[#parts + 1] = unit(math.floor(copper / 10000), "Gold") end
+    if copper >= 100 then parts[#parts + 1] = unit(math.floor(copper / 100) % 100, "Silver") end
+    if copper % 100 > 0 or copper == 0 then parts[#parts + 1] = unit(copper % 100, "Copper") end
+    return table.concat(parts, "  ")
+end
+
+local function badge(parent, key, fallback, x, y, size)
+    if addon.icon and addon.icons and addon.icons[key] then return addon.icon(parent, key, x, y, size) end
+    local texture = parent:CreateTexture(nil, "ARTWORK")
+    texture:SetSize(size, size)
+    texture:SetPoint("TOPLEFT", x, -y)
+    texture:SetTexture(addon.icons and addon.icons[key] or ("Interface\\Icons\\" .. fallback))
+    return texture
+end
+
+local function accent(parent, x, y, width, height, r, g, b)
+    local texture = parent:CreateTexture(nil, "ARTWORK")
+    texture:SetSize(width, height)
+    texture:SetPoint("TOPLEFT", x, -y)
+    texture:SetColorTexture(r, g, b, 1)
+    return texture
 end
 
 function navigation.setup(spots, ui, actions)
@@ -321,8 +340,10 @@ function navigation.setup(spots, ui, actions)
         top:Hide()
         if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = top:GetName() end
 
-        label(top, "GameFontNormalLarge", 18, -16, 450):SetText("Top farmeos")
-        label(top, "GameFontHighlightSmall", 18, -38, 500):SetText("Busca una zona, enemigo o botín y elige dónde farmear.")
+        badge(top, "top", "INV_Misc_Coin_01", 18, 14, 36)
+        label(top, "GameFontNormalLarge", 64, -13, 430):SetText("Top farmeos")
+        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText("Combate en solitario   ·   Clic para ver mapa   ·   Clic derecho para HUD")
+        accent(top, 18, 56, 518, 1, .21, .27, .35)
         local close = CreateFrame("Button", nil, top, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT", -4, -4)
         close:SetScript("OnClick", function() top:Hide() end)
@@ -341,7 +362,7 @@ function navigation.setup(spots, ui, actions)
         searchBox:SetAutoFocus(false)
         searchBox:SetMaxLetters(60)
         local placeholder = label(top, "GameFontHighlightSmall", 30, -70, 375)
-        placeholder:SetText("Ej.: Colinas, harpías, paño de seda")
+        placeholder:SetText("Buscar por zona, enemigo o botín")
         placeholder:SetTextColor(.62,.69,.80)
         local source = label(top, "GameFontHighlightSmall", 18, -136, 518)
         source:SetTextColor(.72,.76,.83)
@@ -394,25 +415,44 @@ function navigation.setup(spots, ui, actions)
                 row.entry = entry
                 row:SetShown(entry ~= nil)
                 if entry then
-                    row.title:SetText(entry.spot.name .. (entry.areaName and (" · " .. entry.areaName) or ""))
+                    local areaName = entry.areaName and entry.areaName:match("^(.-) · ") or entry.areaName
+                    row.title:SetText(entry.spot.name .. (areaName and (" · " .. areaName) or ""))
+                    if entry.crowded or entry.difficulty then
+                        row.accent:SetColorTexture(1, .54, .30, 1)
+                        row.combat:SetTextColor(1, .76, .48)
+                    elseif entry.personal and not entry.preliminary and entry.total > 0 then
+                        row.accent:SetColorTexture(.37, .86, .71, 1)
+                        row.combat:SetTextColor(.56, .92, .80)
+                    elseif entry.evidenceRank == 2 then
+                        row.accent:SetColorTexture(.96, .72, .32, 1)
+                        row.combat:SetTextColor(.92, .82, .64)
+                    else
+                        row.accent:SetColorTexture(.32, .43, .56, 1)
+                        row.combat:SetTextColor(.65, .74, .84)
+                    end
                     row.mapButton:SetEnabled(finite(entry.spot.map) and entry.spot.map > 0)
                     if entry.total then
                         local enemies = entry.enemies
                         local range = enemies and enemies.min and enemies.max and (enemies.min == enemies.max and tostring(enemies.max)
                             or ("%d–%d"):format(enemies.min, enemies.max)) or "sin confirmar"
-                        local tags = (entry.value and entry.value.model and entry.value.model.classic or enemies and enemies.historical) and " · Ref. Classic" or ""
-                        if entry.value and entry.value.missing > 0 then tags = tags .. " · Botín parcial" end
-                        if entry.difficulty then tags = tags .. " · Combate exigente" end
-                        if entry.crowded then tags = tags .. " · Marcado concurrido" end
-                        if entry.requirement then tags = tags .. " · Profesión" end
-                        if entry.professionUnknown then tags = tags .. " sin verificar" end
-                        local basis = entry.personal and ("Tu dato · %d sesiones / %.0f min"):format(entry.sessions, (entry.personalSeconds or 0) / 60)
-                            or entry.sessions and ("Ritmo medido (%d)"):format(entry.sessions) or "Ritmo estimado"
+                        local flags = entry.crowded and "Concurrido · " or entry.difficulty and "Exigente · " or ""
+                        local profession = entry.professionUnknown and " · Profesión pendiente"
+                            or entry.requirement and " · Profesión" or ""
+                        local basis
+                        if entry.personal then
+                            basis = ("%s · %.1f min"):format(entry.preliminary and "Tu dato preliminar" or "Tu historial",
+                                entry.personalSeconds / 60)
+                        else
+                            local sample = entry.unverified and (entry.classic and "Classic sin muestra" or "Sin muestra")
+                                or entry.sample < 30 and "Muestra pequeña" or "Estimación"
+                            local partial = entry.value and entry.value.missing > 0 and " · Parcial" or ""
+                            basis = ("%s · %.0f %s/h%s"):format(sample, entry.pace,
+                                entry.value.model.skinning and "desuellos" or "bajas", partial)
+                        end
                         row.number:SetText(tostring(rank))
-                        row.sub:SetText(("Enemigos Nv. %s%s · %s"):format(range, tags, entry.spot.zone))
-                        row.combat:SetText(entry.personal and basis or (("%s · %.0f bajas/h efectivas · %.0f%% recuperación"):format(
-                            basis, entry.pace, entry.recovery * 100)))
-                        row.amount:SetText((entry.personal and "● " or "~") .. ("%.2f oro/h"):format(entry.total))
+                        row.sub:SetText(("Nv. %s · %s%s"):format(range, entry.spot.zone, profession))
+                        row.combat:SetText(flags .. basis)
+                        row.amount:SetText((entry.personal and "" or "~") .. (("%.2f oro/h"):format(entry.total):gsub("%.", ",")))
                     else
                         row.number:SetText("—")
                         row.sub:SetText(entry.spot.zone)
@@ -477,7 +517,7 @@ function navigation.setup(spots, ui, actions)
                 actions.isCrowded, actions.professionStatus)
             marketRevision, sessionRevision = market.revision, currentSessionRevision
             source:SetText((market.auctionatorAvailable() and "Auctionator neto" or "Precio de vendedor")
-                .. " · ● Tu dato   ~ Estimación")
+                .. "   ·   Orden por confianza y oro/h   ·   ~ Estimación")
             refilter()
         end
         refreshTop = refresh
@@ -538,23 +578,25 @@ function navigation.setup(spots, ui, actions)
             local background = row:CreateTexture(nil, "BACKGROUND")
             background:SetAllPoints()
             background:SetColorTexture(.078, .105, .15, i % 2 == 0 and .95 or .75)
+            row.accent = accent(row, 0, 3, 3, 52, .28, .38, .52)
             local highlight = row:CreateTexture(nil, "HIGHLIGHT")
             highlight:SetAllPoints()
             highlight:SetColorTexture(.39, .66, .68, .20)
-            row.number = label(row, "GameFontNormal", 7, -13, 24)
-            row.title = label(row, "GameFontHighlight", 33, -7, 343)
+            row.number = label(row, "GameFontNormal", 6, -21, 26)
+            row.number:SetJustifyH("CENTER")
+            row.title = label(row, "GameFontHighlight", 36, -7, 327)
             row.title:SetMaxLines(1)
-            row.sub = label(row, "GameFontHighlightSmall", 33, -24, 333)
+            row.sub = label(row, "GameFontHighlightSmall", 36, -24, 327)
             row.sub:SetMaxLines(1)
             row.sub:SetTextColor(.71,.76,.83)
-            row.combat = label(row, "GameFontHighlightSmall", 33, -40, 333)
+            row.combat = label(row, "GameFontHighlightSmall", 36, -40, 327)
             row.combat:SetMaxLines(1)
             row.amount = label(row, "GameFontNormal", 371, -7, 136)
             row.amount:SetJustifyH("RIGHT")
             row:SetScript("OnEnter", guard("Detalle de Top farmeos", function()
                 if not row.entry then return end
                 local _, measured = actions.rate(row.entry.spot)
-                hover.show(row, row.entry.spot, nil, measured)
+                hover.show(row, row.entry.spot, row.entry.areaIndex, measured, false, row.entry)
             end))
             row:SetScript("OnLeave", function() hover.hide(row) end)
             local function mapRoute()
@@ -563,7 +605,7 @@ function navigation.setup(spots, ui, actions)
                 actions.map(row.entry.spot, row.entry.areaIndex)
             end
             local function openHUD()
-                if row.entry and actions.select(row.entry.index) ~= false then top:Hide() end
+                if row.entry and actions.select(row.entry.index, row.entry.areaIndex) ~= false then top:Hide() end
             end
             row.mapButton = button(row, "Mapa", 60, 373, 5, mapRoute)
             row.hudButton = button(row, "Abrir HUD", 70, 437, 5, openHUD)
@@ -624,27 +666,30 @@ function navigation.setup(spots, ui, actions)
         if top then top:Hide() end
         actions.closeSearch()
         if not help then
-            help = panel(UIParent, 350, 268, "TuFarmeoForeverHelp")
+            help = panel(UIParent, 390, 302, "TuFarmeoForeverHelp")
             help:SetPoint("CENTER", 0, 30)
             help:SetFrameStrata("DIALOG")
             help:EnableMouse(true)
             help:SetClampedToScreen(true)
             if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = help:GetName() end
 
-            label(help, "GameFontNormalLarge", 16, -16, 292):SetText("Cómo empezar")
+            help:SetBackdropColor(.045, .055, .073, .98)
+            help:SetBackdropBorderColor(.29, .34, .43)
+            badge(help, "compass", "INV_Misc_Map_01", 16, 10, 30)
+            label(help, "GameFontNormalLarge", 56, -16, 292):SetText("Cómo empezar")
             local close = CreateFrame("Button", nil, help, "UIPanelCloseButton")
             close:SetPoint("TOPRIGHT", -4, -4)
-            local intro = label(help, "GameFontHighlight", 16, -50, 318)
+            local intro = label(help, "GameFontHighlight", 16, -50, 358)
             intro:SetText("Encuentra un lugar adecuado, revisa el mapa y mide el botín real de tu personaje.")
             intro:SetSpacing(3)
-            local steps = label(help, "GameFontHighlightSmall", 16, -93, 318)
+            local steps = label(help, "GameFontHighlightSmall", 16, -93, 358)
             steps:SetText("|cffffd15c1. Elige|r  Abre Top farmeos para ver opciones acordes a tu nivel.\n\n"
                 .. "|cffffd15c2. Llega|r  Usa Mapa para ver la zona o Abrir HUD para preparar el farmeo.\n\n"
                 .. "|cffffd15c3. Mide|r  En el HUD, pulsa Iniciar antes de farmear. El botín propio y las monedas se registran automáticamente.\n\n"
                 .. "|cffffd15c4. Compara|r  Detén la sesión para guardar el resultado. Auctionator aporta cotizaciones recientes; sin precio disponible se usa el valor de vendedor.")
             steps:SetSpacing(2)
             button(help, "Top farmeos", 112, 16, 14, showTop)
-            button(help, "Cerrar", 82, 250, 14, function() help:Hide() end)
+            button(help, "Cerrar", 82, 290, 14, function() help:Hide() end)
         end
         help:Show()
     end
@@ -660,19 +705,28 @@ function navigation.setup(spots, ui, actions)
             journal:SetPoint("CENTER"); journal:SetFrameStrata("DIALOG"); journal:EnableMouse(true)
             journal:SetClampedToScreen(true)
             if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = journal:GetName() end
-            label(journal, "GameFontNormalLarge", 16, -16, 340):SetText("Tus últimas sesiones")
+            badge(journal, "journal", "INV_Misc_Book_09", 16, 9, 27)
+            label(journal, "GameFontNormalLarge", 52, -13, 310):SetText("Historial de farmeo")
+            label(journal, "GameFontHighlightSmall", 391, -17, 124):SetText("Total al terminar")
+            accent(journal, 16, 40, 518, 1, .21, .27, .35)
             local close = CreateFrame("Button", nil, journal, "UIPanelCloseButton")
             close:SetPoint("TOPRIGHT", -4, -4)
             local bg = journal:CreateTexture(nil,"BACKGROUND",nil,1)
             bg:SetPoint("TOPLEFT",12,-306)
             bg:SetSize(526,244)
             bg:SetColorTexture(.078,.105,.15,1)
-            local detailTitle = label(journal, "GameFontNormalLarge", 24, -316, 505)
+            accent(journal, 12, 306, 3, 244, .4, .82, .72)
+            local detailTitle = label(journal, "GameFontNormalLarge", 24, -316, 330)
             detailTitle:SetMaxLines(1)
+            local receipt = label(journal, "GameFontNormal", 356, -318, 166)
+            receipt:SetJustifyH("RIGHT")
+            receipt:SetMaxLines(1)
             local amounts = {}
-            for i, caption in ipairs({"Monedas recogidas", "Valor de vendedor", "AH potencial (neta)"}) do
+            local metricIcons = {"coin", "vendor", "auction"}
+            for i, caption in ipairs({"Monedas", "Vendedor", "Subasta neta"}) do
                 local x = 24 + (i - 1) * 168
-                local heading = label(journal, "GameFontHighlightSmall", x, -344, 158)
+                badge(journal, metricIcons[i], "INV_Misc_Coin_01", x, 342, 15)
+                local heading = label(journal, "GameFontHighlightSmall", x + 20, -344, 138)
                 heading:SetTextColor(.72, .77, .85)
                 heading:SetText(caption)
                 local value = label(journal, "GameFontHighlight", x, -362, 158)
@@ -721,6 +775,7 @@ function navigation.setup(spots, ui, actions)
                 mapButton:SetShown(selectedSpot ~= nil and actions.map ~= nil)
                 if not record then
                     detailTitle:SetText("Resultado de la sesión")
+                    receipt:SetText("")
                     for _, value in ipairs(amounts) do value:SetText("—") end
                     timing:SetText(""); goal:SetText("")
                     detail:SetText("Todavía no hay sesiones guardadas.")
@@ -729,7 +784,8 @@ function navigation.setup(spots, ui, actions)
                 local entry, lines = record.entry, {}
                 local summary = addon.session.recap(entry)
                 local function amount(coins) return coins and journalMoney(coins) or "n/d" end
-                detailTitle:SetText("Resultado · " .. row.spotName)
+                detailTitle:SetText(row.spotName)
+                receipt:SetText("~ " .. amount(summary.total))
                 amounts[1]:SetText(amount(summary.coins))
                 amounts[2]:SetText(amount(summary.vendor))
                 amounts[3]:SetText(amount(summary.auction))
@@ -741,7 +797,7 @@ function navigation.setup(spots, ui, actions)
                     summary.partial and "  ·  Registro parcial" or ""))
                 local g = summary.goal
                 if not g then
-                    goal:SetText("Sin meta guardada")
+                    goal:SetText("Botín de mayor valor")
                 elseif g.kind=="gold" then
                     goal:SetText(("Meta guardada: %.1f / %.1f oro estimado"):format(g.count/10000,g.target/10000))
                 else
@@ -752,9 +808,10 @@ function navigation.setup(spots, ui, actions)
                 if #loot == 0 then lines[1] = "Sin detalle de objetos para esta sesión." end
                 for i = 1, math.min(3, #loot) do
                     local item = loot[i]
-                    local source = item.source == "Auctionator" and " (subasta neta estimada)"
-                        or item.source == "vendedor" and " (vendedor)" or ""
-                    local value = item.value > 0 and (journalMoney(item.value) .. source) or "sin valorar"
+                    local source = item.source == "Auctionator" and "  |cff83e2cdSubasta neta|r"
+                        or item.source == "vendedor" and "  |cffb8cce2Vendedor|r" or ""
+                    local value = item.value > 0 and (journalMoney(item.value) .. source)
+                        or item.source == "sin venta" and "sin venta" or "sin valorar"
                     lines[#lines + 1] = ("%d × %s · %s"):format(item.quantity, item.name, value)
                 end
                 if #loot > 3 then lines[#lines + 1] = #loot == 4 and "Y 1 tipo más" or ("Y %d tipos más"):format(#loot - 3) end
@@ -765,9 +822,20 @@ function navigation.setup(spots, ui, actions)
                 local row = CreateFrame("Button", nil, journal)
                 row:SetSize(518, 32)
                 row:SetPoint("TOPLEFT", 16, -47 - (i - 1) * 32)
-                row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-                row.text = label(row, "GameFontHighlightSmall", 2, -1, 510)
-                row.text:SetMaxLines(2)
+                local base = row:CreateTexture(nil, "BACKGROUND")
+                base:SetAllPoints()
+                base:SetColorTexture(.08, .11, .15, i % 2 == 0 and .75 or .45)
+                local highlight = row:CreateTexture(nil, "HIGHLIGHT")
+                highlight:SetAllPoints()
+                highlight:SetColorTexture(.30, .80, .72, .23)
+                row.text = label(row, "GameFontHighlightSmall", 8, -3, 350)
+                row.text:SetMaxLines(1)
+                row.meta = label(row, "GameFontHighlightSmall", 8, -17, 350)
+                row.meta:SetTextColor(.69, .77, .87)
+                row.meta:SetMaxLines(1)
+                row.sum = label(row, "GameFontNormal", 360, -9, 146)
+                row.sum:SetJustifyH("RIGHT")
+                row.sum:SetMaxLines(1)
                 row:SetScript("OnClick", guard("Ver botín de sesión", showLoot))
                 rows[i] = row
             end
@@ -800,9 +868,11 @@ function navigation.setup(spots, ui, actions)
                         local pace = summary.goldPerHour and ("%.2f oro/h%s"):format(summary.goldPerHour,
                             summary.preliminary and " (preliminar)" or "") or "sin oro/h"
                         local dateText = entry.capturedAt and type(date)=="function" and date("%d/%m %H:%M", entry.capturedAt) or "Fecha n/d"
-                        row.text:SetText(("|cffffd15c%s|r · %s\n%s · %d:%02d · %s · %d muertes"):format(
-                            dateText, row.spotName, entry.level and ("Nv. " .. entry.level) or "Nv. n/d",
-                            math.floor(seconds / 60), seconds % 60, pace, entry.deaths or 0))
+                        row.text:SetText(("|cffffd15c%s|r   %s"):format(dateText, row.spotName))
+                        row.meta:SetText(("Nv. %s · %d:%02d · %s%s%s"):format(entry.level or "?", math.floor(seconds / 60),
+                            seconds % 60, pace, (entry.deaths or 0) > 0 and (" · Muertes " .. entry.deaths) or "",
+                            summary.partial and " · Parcial" or ""))
+                        row.sum:SetText(summary.total and ("~ " .. journalMoney(summary.total)) or "Sin total")
                     end
                     row:SetShown(record ~= nil)
                 end
@@ -832,9 +902,9 @@ function navigation.setup(spots, ui, actions)
         field:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
         field:SetVertexColor(.23, .17, .10)
         local coin = minimapButton:CreateTexture(nil, "ARTWORK")
-        coin:SetSize(19, 19)
+        coin:SetSize(23, 23)
         coin:SetPoint("CENTER")
-        coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+        coin:SetTexture(addon.icons and addon.icons.compass or "Interface\\MoneyFrame\\UI-GoldIcon")
         local rim = minimapButton:CreateTexture(nil, "OVERLAY")
         rim:SetSize(54, 54)
         rim:SetPoint("TOPLEFT")
@@ -854,9 +924,10 @@ function navigation.setup(spots, ui, actions)
         local close = CreateFrame("Button", nil, menu, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT",-7,-7)
         close:SetScript("OnClick",function() menu:Hide() end)
-        label(menu,"GameFontNormalLarge",20,-17,395):SetText("Tu Farmeo Forever")
-        local intro = label(menu,"GameFontHighlightSmall",20,-43,410)
-        intro:SetText("Elige qué buscar o retoma tu sesión.")
+        badge(menu, "compass", "INV_Misc_Map_01", 20, 12, 41)
+        label(menu,"GameFontNormalLarge",73,-15,335):SetText("Tu Farmeo Forever")
+        local intro = label(menu,"GameFontHighlightSmall",73,-39,350)
+        intro:SetText("Encuentra tu próxima ruta o retoma tu sesión.")
         intro:SetTextColor(.72,.77,.85)
         local divider = menu:CreateTexture(nil,"ARTWORK")
         divider:SetPoint("TOPLEFT",20,-64)
@@ -864,12 +935,12 @@ function navigation.setup(spots, ui, actions)
         divider:SetColorTexture(.21,.27,.35,1)
         local refreshSessionCard
         local entries = {
-            {"Materiales", "Precios de subasta y rutas por objeto.", actions.materials},
-            {"Top farmeos", "Compara rutas y oro por hora.", showTop},
-            {"Buscar farmeos", "Encuentra una zona, enemigo o botín.", actions.search},
-            {"Abrir HUD", "", actions.session, true},
-            {"Historial", "Consulta resultados y botín guardado.", showJournal},
-            {"Cómo empezar", "Aprende a elegir y medir una ruta.", showHelp},
+            {"Top farmeos", "Combate según tu nivel y oro por hora", showTop, "top", "Ability_DualWield"},
+            {"Abrir HUD", "", actions.session, "coin", "INV_Misc_Coin_01"},
+            {"Buscar farmeos", "Zonas, enemigos y botín", actions.search, "search", "INV_Misc_Map_01"},
+            {"Materiales", "Rutas y precios de subasta", actions.materials, "ore", "INV_Misc_Bag_10"},
+            {"Historial", "Resultados y botín de cada sesión", showJournal, "journal", "INV_Misc_Book_09"},
+            {"Cómo empezar", "Aprende a elegir y medir una ruta", showHelp, "compass", "INV_Misc_Map_01"},
         }
         for i, entry in ipairs(entries) do
             local card = CreateFrame("Button", nil, menu)
@@ -877,23 +948,25 @@ function navigation.setup(spots, ui, actions)
             card:SetPoint("TOPLEFT",20+(i-1)%2*222,-77-math.floor((i-1)/2)*68)
             local base = card:CreateTexture(nil,"BACKGROUND")
             base:SetAllPoints()
-            base:SetColorTexture(.080,.112,.16,1)
+            if i == 1 then base:SetColorTexture(.17,.135,.088,1)
+            else base:SetColorTexture(.080,.112,.16,1) end
             local hoverTexture = card:CreateTexture(nil,"HIGHLIGHT")
             hoverTexture:SetAllPoints()
             hoverTexture:SetColorTexture(.35,.66,.70,.16)
-            local title = label(card,"GameFontHighlight",12,-9,176)
+            badge(card, entry[4], entry[5], 11, 16, 28)
+            local title = label(card,"GameFontHighlight",48,-8,155)
             title:SetText(entry[1])
-            title:SetTextColor(.66,.92,.86)
-            local desc = label(card,"GameFontHighlightSmall",12,-30,187)
+            if i == 1 then title:SetTextColor(1,.82,.47)
+            else title:SetTextColor(.66,.92,.86) end
+            local desc = label(card,"GameFontHighlightSmall",48,-27,155)
             desc:SetText(entry[2])
             desc:SetTextColor(.73,.79,.87)
             desc:SetMaxLines(2)
-            label(card,"GameFontNormal",192,-9,12):SetText("›")
-            if entry[4] then
+            if entry[3] == actions.session then
                 local accent = card:CreateTexture(nil,"ARTWORK")
                 accent:SetPoint("TOPLEFT",0,-5)
                 accent:SetSize(2,50)
-                local route = label(card,"GameFontHighlightSmall",12,-44,187)
+                local route = label(card,"GameFontHighlightSmall",48,-43,155)
                 desc:SetMaxLines(1)
                 route:SetMaxLines(1)
                 if route.SetWordWrap then route:SetWordWrap(false) end

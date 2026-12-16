@@ -108,8 +108,8 @@ local function panel(parent, w, h, name)
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14,
         insets = {left = 3, right = 3, top = 3, bottom = 3},
     })
-    frame:SetBackdropColor(.08, .065, .045, .96)
-    frame:SetBackdropBorderColor(.62, .46, .22)
+    frame:SetBackdropColor(.025, .064, .083, .985)
+    frame:SetBackdropBorderColor(.16, .42, .43)
     return frame
 end
 
@@ -167,7 +167,7 @@ local function hudButton(parent, title, width, x, y, primary, callback)
     b:SetFontString(label)
     local t = b:CreateTexture(nil, "BACKGROUND")
     t:SetAllPoints()
-    if primary then t:SetColorTexture(.35, .24, .09, 1) else t:SetColorTexture(.11, .14, .18, 1) end
+    if primary then t:SetColorTexture(.045, .35, .31, 1) else t:SetColorTexture(.075, .155, .19, 1) end
     b:SetNormalTexture(t)
     local hover = b:CreateTexture(nil, "HIGHLIGHT")
     hover:SetAllPoints()
@@ -213,7 +213,7 @@ end
 local function displayCoins(copper)
     if copper == displayedCopper then return end
     displayedCopper = copper
-    setTextIfChanged(moneyValue, coinText(copper, 16))
+    setTextIfChanged(moneyValue, coinText(copper, 13, true))
 end
 
 local function playRewardSound(highlighted, force)
@@ -304,7 +304,7 @@ local function showReward(value, coins, streak, special, coinsSpecial)
     if highlighted then
         for index, particle in ipairs(rewardParticles) do
             particle.x, particle.y = 0, 8 + (index % 3) * 7
-            particle.vx = ((index % 5) - 2) * 24
+            particle.vx = ((index % 5) - 2) * 10
             particle.vy = 85 + (index % 4) * 18
             particle.age, particle.bounces = 0, 0
             particle.delay = (index - 1) * .035
@@ -314,7 +314,7 @@ local function showReward(value, coins, streak, special, coinsSpecial)
             particle.texture:Show()
         end
     end
-    local target = total.coins or 0
+    local target = (total.coins or 0) + (total.vendor or 0) + (total.auction or 0)
     local from = math.min(displayedCopper or 0, target)
     local step = 0
     local steps = highlighted and 30 or 12
@@ -410,7 +410,7 @@ local function refreshTimer(force)
     local lootPotentialCopper = total and ((total.vendor or 0) + (total.auction or 0)) or 0
     local copper = coinsCopper + lootPotentialCopper
     setTextIfChanged(timeValue, ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
-    if not motion then displayCoins(coinsCopper) end
+    if not motion then displayCoins(copper) end
     local hourly = total and seconds >= 60 and copper * .36 / elapsed
     setTextIfChanged(paceValue, hourly and ("%.2f"):format(hourly) or "—")
     if not total or saved then pauseButton:Disable() else pauseButton:Enable() end
@@ -523,8 +523,8 @@ local function updateNameplateMarker(unit)
     local marker = plate.TuFarmeoForeverTargetCoin
     if not marker then
         marker = plate:CreateTexture(nil, "OVERLAY", nil, 7)
-        marker:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
-        marker:SetTexCoord(.08, .92, .08, .92)
+        marker:SetTexture(addon.icons.compass)
+        marker:SetTexCoord(0, 1, 0, 1)
         marker:SetSize(18, 18)
         marker:SetPoint("BOTTOM", plate, "TOP", 0, 2)
         plate.TuFarmeoForeverTargetCoin = marker
@@ -535,12 +535,13 @@ local function updateNameplateMarker(unit)
     marker:SetShown((unitType == "Creature" or unitType == "Vehicle") and trackedNPCs[tonumber(npcID)] == true)
 end
 
-local function refreshTargetMarkers(targetSpot)
+local function refreshTargetMarkers(targetSpot, areaIndex)
     for id in pairs(trackedNPCs) do trackedNPCs[id] = nil end
     local spot = targetSpot or (spots and spots[selected])
-    local estimate = spot and market.estimate(spot)
+    if not targetSpot then areaIndex = db.selectedArea end
+    local estimate = spot and market.estimate(spot, areaIndex)
     local model = estimate and estimate.model
-    for _, id in ipairs(model and (model.npcs or model.enemyIDs) or spot and spot.enemyIDs or {}) do
+    for _, id in ipairs(model and (model.npcs or model.enemyIDs) or spot and (spot.enemyIDs or spot.materialNPCs) or {}) do
         if type(id) == "number" then trackedNPCs[id] = true end
     end
     local count = type(MAX_NAMEPLATES) == "number" and MAX_NAMEPLATES or 40
@@ -558,13 +559,14 @@ targetMarkerEvents:SetScript("OnEvent", function(_, event, unit)
     end
 end)
 
-local function selectSpot(index)
+local function selectSpot(index, areaIndex, route)
     local allowed = not session.running() or selected == index
     if not session.running() then
-        if measurementRoute and measurementRoute.spotID ~= spots[index].id then measurementRoute = nil end
+        measurementRoute = route
+        db.selectedArea = areaIndex
         selected = index
         db.selected = spots[index].id
-        refreshTargetMarkers(spots[index])
+        refreshTargetMarkers(spots[index], areaIndex)
     elseif selected ~= index then
         report("Seleccionar farmeo", "Detén la sesión antes de cambiar de farmeo.")
     end
@@ -575,8 +577,8 @@ end
 
 local function buildHUD()
     hud = panel(UIParent, hudWidth, hudHeight)
-    hud:SetBackdropColor(.045, .055, .073, .98)
-    hud:SetBackdropBorderColor(.29, .34, .43)
+    hud:SetBackdropColor(.022, .056, .075, .985)
+    hud:SetBackdropBorderColor(.16, .48, .48)
     hud:SetFrameStrata("MEDIUM")
     hud:SetPoint("RIGHT", -40, 40)
     hud:SetClampedToScreen(true)
@@ -602,27 +604,31 @@ local function buildHUD()
         t:SetColorTexture(r, g, b, 1)
         return t
     end
-    plate(16, 13, 20, 2, .93, .69, .33)
-    local eyebrow = makeLabel(hud, "GameFontHighlightSmall", 43, -8, 190)
-    eyebrow:SetText("TU FARMEO FOREVER")
+    plate(12, 6, 380, 57, .035, .09, .108)
+    addon.icon(hud, "compass", 16, 13, 42)
+    local eyebrow = makeLabel(hud, "GameFontHighlightSmall", 66, -10, 180)
+    eyebrow:SetText(addon.access.starter and "INICIAL   /   NV. 1–20" or "TU FARMEO FOREVER   /   2.0")
     eyebrow:SetTextColor(.93, .74, .43)
-    title = makeLabel(hud, "GameFontHighlightLarge", 16, -26, 256)
+    title = makeLabel(hud, "GameFontHighlightLarge", 66, -26, 258)
     title:SetMaxLines(1)
-    zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 16, -51, 372)
+    zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 66, -46, 314)
     zoneLabel:SetMaxLines(1)
     zoneLabel:SetTextColor(.68, .72, .80)
-    local function card(x, caption, width)
-        plate(x, 74, width, 52, .080, .103, .137)
-        local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 10, -82, width - 18)
+    local function card(x, caption, width, icon)
+        plate(x, 70, width, 58, .041, .106, .14)
+        plate(x, 70, width, 2, .09, .38, .37)
+        addon.icon(hud, icon, x + 8, 78, 14)
+        local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 26, -80, width - 28)
         captionLabel:SetText(caption)
         captionLabel:SetTextColor(.65, .72, .82)
-        return makeLabel(hud, "GameFontHighlightLarge", x + 10, -100, width - 20)
+        return makeLabel(hud, "GameFontHighlightLarge", x + 8, -99, width - 14)
     end
-    timeValue = card(16, "TIEMPO ACTIVO", 104)
-    moneyValue = card(128, "MONEDAS RECOGIDAS", 134)
-    paceValue = card(270, "ORO/H ESTIMADO", 118)
+    timeValue = card(16, "TIEMPO", 92, "clock")
+    moneyValue = card(114, "TOTAL POTENCIAL", 164, "loot")
+    paceValue = card(284, "ORO/H EST.", 104, "top")
+    moneyValue:SetMaxLines(1)
     moneyValue:SetTextColor(1, .83, .50)
-    paceValue:SetTextColor(1, .83, .50)
+    paceValue:SetTextColor(.44, .92, .79)
     status = makeLabel(hud, "GameFontHighlightSmall", 16, -136, 372)
     status:SetMaxLines(1)
     goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -156, 372)
@@ -677,7 +683,7 @@ local function buildHUD()
             local _, class = UnitClass("player")
             local spot = spots[selected]
             local target = measurementRoute and measurementRoute.spotID == spot.id and measurementRoute
-            local scoped = spot.materialOnly or target
+            local scoped = spot.materialOnly or target or spot.openWorldCombat
             local tier = target and target.gathering and addon.materials.accessibleTier(target.gathering,
                 gatheringRank(professionRanks(), target.gathering.profession))
             local thresholds, gathering = nil, target and target.gathering
@@ -708,7 +714,7 @@ local function buildHUD()
         detailsOpen = not detailsOpen
         refresh()
     end)
-    hudButton(hud, "Mapa", 84, 304, 46, false, function() openSpotMap(spots[selected]) end)
+    hudButton(hud, "Mapa", 84, 304, 46, false, function() openSpotMap(spots[selected], db.selectedArea, measurementRoute and measurementRoute.point) end)
     hudButton(hud, "Materiales", 84, 16, 12, false, function() showMaterials() end)
     hudButton(hud, "Buscar", 65, 106, 12, false, function() showSearch() end)
     hudButton(hud, "Top", 50, 177, 12, false, function() showTop() end)
@@ -737,7 +743,8 @@ local function buildHUD()
     goalPopup:SetFrameStrata("DIALOG")
     goalPopup:SetClampedToScreen(true)
     goalPopup:SetPoint("BOTTOMLEFT", goalButton, "TOPLEFT", -150, 8)
-    makeLabel(goalPopup, "GameFontNormal", 12, -12, 202):SetText("Meta de farmeo")
+    addon.icon(goalPopup, "goal", 12, 9, 18)
+    makeLabel(goalPopup, "GameFontNormal", 36, -12, 180):SetText("Meta de farmeo")
     local hint = makeLabel(goalPopup, "GameFontHighlightSmall", 12, -38, 205)
     hint:SetText("Usa /tf meta oro 50 o /tf meta objeto Tierra elemental 10")
     hint:SetSpacing(2)
@@ -751,12 +758,12 @@ local function buildHUD()
     goalPopup:Hide()
 
     reward = CreateFrame("Frame", nil, hud)
-    reward:SetSize(356, 94)
+    reward:SetSize(394, 94)
     reward:SetFrameStrata("HIGH")
     reward:SetClampedToScreen(true)
     rewardGlow = reward:CreateTexture(nil, "BACKGROUND")
     rewardGlow:SetTexture("Interface\\SpellActivationOverlay\\IconAlert")
-    rewardGlow:SetPoint("CENTER", reward, "CENTER", -108, -12)
+    rewardGlow:SetPoint("LEFT", reward, "LEFT", -15, -6)
     rewardGlow:SetSize(92, 92)
     rewardGlow:SetBlendMode("ADD")
     rewardGlow:SetVertexColor(1, .62, .08)
@@ -769,8 +776,8 @@ local function buildHUD()
         rewardParticles[index] = {texture = particle}
     end
     rewardCoin = reward:CreateTexture(nil, "ARTWORK")
-    rewardCoin:SetPoint("CENTER", reward, "CENTER", -108, -12)
-    rewardCoin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+    rewardCoin:SetPoint("CENTER", reward, "LEFT", 38, -6)
+    rewardCoin:SetTexture(addon.icons.compass)
     for index = 1, 5 do
         local pillar = reward:CreateTexture(nil, "BACKGROUND")
         pillar:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -782,10 +789,10 @@ local function buildHUD()
         pillar:Hide()
         rewardPillars[index] = pillar
     end
-    rewardCaption = makeLabel(reward, "GameFontNormalLarge", 54, -20, 286)
+    rewardCaption = makeLabel(reward, "GameFontNormalLarge", 78, -20, 305)
     rewardCaption:SetJustifyH("CENTER")
     rewardCaption:SetMaxLines(1)
-    rewardValue = makeLabel(reward, "GameFontHighlightLarge", 54, -47, 286)
+    rewardValue = makeLabel(reward, "GameFontHighlightLarge", 78, -47, 305)
     rewardValue:SetJustifyH("CENTER")
     reward:Hide()
     hud:SetScript("OnHide", function()
@@ -807,7 +814,8 @@ local function buildSearch()
     search:SetPoint("CENTER")
     search:SetFrameStrata("DIALOG")
     search:EnableMouse(true)
-    makeLabel(search, "GameFontNormalLarge", 16, -14, 408):SetText("Buscar farmeos")
+    addon.icon(search, "search", 17, 11, 22)
+    makeLabel(search, "GameFontNormalLarge", 46, -14, 380):SetText("Buscar farmeos")
     local close = CreateFrame("Button", nil, search, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -3, -2)
     queryBox = CreateFrame("EditBox", nil, search, "InputBoxTemplate")
@@ -833,6 +841,9 @@ local function buildSearch()
             controls.index = item and item.index
             controls.button:SetShown(item ~= nil)
             if item then
+                controls.icon:SetTexture(item.spot.profession and addon.icons.ore or addon.icons.target)
+                controls.title:SetMaxLines(1)
+                controls.summary:SetMaxLines(1)
                 controls.title:SetText(item.spot.name)
                 local rateLabel = item.measured and ("%.1f oro/h personal"):format(item.measured)
                     or catalog.rateText(item.spot) or "Oro/h sin medir"
@@ -869,10 +880,14 @@ local function buildSearch()
         row:SetSize(434, 39)
         row:SetPoint("TOPLEFT", 18, -116 - (index - 1) * 42)
         row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        local bg = row:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(.05, .14, .17, index % 2 == 1 and .86 or .45)
         local controls = {
+            icon = addon.icon(row, "target", 7, 9, 21),
             button = row,
-            title = makeLabel(row, "GameFontNormal", 3, -2, 428),
-            summary = makeLabel(row, "GameFontHighlightSmall", 3, -19, 428),
+            title = makeLabel(row, "GameFontNormal", 36, -3, 391),
+            summary = makeLabel(row, "GameFontHighlightSmall", 36, -21, 391),
         }
         rows[index] = controls
         row:SetScript("OnEnter", guard("Precio del farmeo", function(self)
@@ -921,9 +936,9 @@ local function buildMap()
     overlay:SetAllPoints()
     overlay:EnableMouse(false)
     local watcher = CreateFrame("Frame", nil, map)
-    local hovered, markerHover, tooltipMarketRevision, focus, focusArea, focusBounds, focusPoint
+    local hovered, markerHover, tooltipMarketRevision, tooltipSessionRevision, focus, focusArea, focusBounds, focusPoint
     local materialMarker = overlay:CreateTexture(nil, "OVERLAY")
-    materialMarker:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+    materialMarker:SetTexture(addon.icons.compass)
     materialMarker:Hide()
     local traceDots, traceLinks = {}, {}
     local traceCache
@@ -953,8 +968,9 @@ local function buildMap()
         if not focus then return end
         for index, spot in ipairs(spots) do
             if spot == focus then
+                local sector = focusArea
                 map:Hide()
-                selectSpot(index)
+                selectSpot(index, sector)
                 return
             end
         end
@@ -1032,10 +1048,10 @@ local function buildMap()
             hover.hide(watcher)
             return
         end
-        if not hover.owns(watcher) or tooltipMarketRevision ~= market.revision then
+        if not hover.owns(watcher) or tooltipMarketRevision ~= market.revision or tooltipSessionRevision ~= session.revision then
             local _, measured = rate(region.spot)
             hover.show(watcher, region.spot, region.area, measured, true)
-            tooltipMarketRevision = market.revision
+            tooltipMarketRevision, tooltipSessionRevision = market.revision, session.revision
         end
     end
 
@@ -1062,13 +1078,21 @@ local function buildMap()
             end
         end
     end
+    local function withFallback(result, spot)
+        local p = spot.combatFocus and spot.combatFocus[0] or spot.nodePoint
+        if not next(result) and p then
+            result[1] = {points={p}, kind="entrance", radiusX=.005, radiusY=.005,
+                topLeft={p[1]-.005,p[2]-.005}, bottomRight={p[1]+.005,p[2]+.005}}
+        end
+        return result
+    end
     local function zoneMarks(spot)
         local result, worldOutlines, marks = {}, calibrated[spot.id], extraMarks[spot.id]
         for index, outline in ipairs(spot.outlines or {}) do result[index] = { points = outline } end
         if not worldOutlines and not marks then
             local entrance = dungeonMark(spot)
             if entrance then result[1] = entrance end
-            return result
+            return withFallback(result, spot)
         end
         local rect = mapRects[spot.map]
         if rect == nil and world and world.layerWidth and world.layerHeight and world.layerWidth > 0
@@ -1106,14 +1130,18 @@ local function buildMap()
             add(#(worldOutlines or {}) + index, ref.points, ("Marks\\%s-%d"):format(spot.id, index),
                 ref.kind, ref.bounds, ref.zoneCoordinates)
         end
-        return result
+        return withFallback(result, spot)
     end
 
     for index, spot in ipairs(spots) do
         local outlines = zoneMarks(spot)
         local first
         local areaKeys = {}
-        for area in pairs(outlines) do areaKeys[#areaKeys + 1] = area end
+        for area in pairs(outlines) do
+            if not addon.access.starter or not spot.areaMinLevels or (spot.areaMinLevels[area] or 0) <= addon.access.limit then
+                areaKeys[#areaKeys + 1] = area
+            end
+        end
         table.sort(areaKeys)
         for _, areaIndex in ipairs(areaKeys) do
             local mark = outlines[areaIndex]
@@ -1137,7 +1165,7 @@ local function buildMap()
                 end
             end
             local region = {
-                anchor = anchor,
+                anchor = spot.combatFocus and (spot.combatFocus[areaIndex] or not first and spot.combatFocus[0]) or anchor,
                 coords = {left + rx, top + ry, rx, ry}, spot = spot, index = index, area = areaIndex,
                 outline = outline, bands = 56, first = not first,
                 fillFile = mark.fill and "Interface\\AddOns\\TuFarmeoForever\\Data\\" .. mark.fill,
@@ -1150,9 +1178,9 @@ local function buildMap()
             table.insert(regionsByMap[spot.map], region)
 
             local marker = CreateFrame("Button", nil, overlay)
-            marker:SetNormalTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+            marker:SetNormalTexture(addon.icons.compass)
             marker:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-            marker:SetScript("OnClick", guard("Seleccionar farmeo", function() selectSpot(index) end))
+            marker:SetScript("OnClick", guard("Seleccionar farmeo", function() selectSpot(index, spot.combatFocus and spot.combatFocus[areaIndex] and areaIndex or nil) end))
             marker:SetScript("OnEnter", guard("Ficha del mapa", function()
                 markerHover = region
                 showTooltip(region)
@@ -1549,12 +1577,15 @@ local function buildMap()
         showTooltip(hit)
     end))
     local function setFocus(spot, areaIndex, point)
+        if spot and not point then
+            point = spot.combatFocus and (spot.combatFocus[areaIndex or 0] or spot.combatFocus[0]) or spot.nodePoint
+        end
         if spot ~= focus or areaIndex ~= focusArea or point ~= focusPoint then
             focusDirty = true
             banner:Hide()
         end
         focus, focusArea, focusBounds, markerHover, focusPoint = spot, areaIndex, nil, nil, point
-        refreshTargetMarkers(spot)
+        refreshTargetMarkers(spot, areaIndex)
         materialMarker:Hide()
         hideTrace()
         if spot then
@@ -1584,9 +1615,10 @@ local function buildMap()
                 local margin = pathShown and .045 or .09
                 focusBounds = {math.max(0, minX-margin), math.max(0, minY-margin),
                     math.min(1, maxX+margin), math.min(1, maxY+margin)}
-                bannerText:SetText(pathShown and "Inicio orientativo · nodos documentados" or "Referencia de material · " .. spot.name)
+                bannerText:SetText(focusPoint.combat and ("Bajas observadas · %.1f, %.1f"):format(x*100,y*100) or pathShown and "Inicio orientativo · nodos documentados" or "Referencia de material · " .. spot.name)
             else
-                bannerText:SetText((focusBounds and "Farmeo en el mapa · " or "Farmeo sin marca · ") .. spot.name .. suffix)
+                bannerText:SetText(focusBounds and ("Farmeo en el mapa · " .. spot.name .. suffix) or "Solo zona · sin punto confirmado")
+                focusBounds = focusBounds or {0, 0, 1, 1}
             end
         end
         syncVisibility()
@@ -1680,12 +1712,15 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
         if db.rewardSound == nil then db.rewardSound = true end
         if db.rewardVolume == nil then db.rewardVolume = 80 end
         spots = catalog.load(addon.spots, _G.TuFarmeoForeverLocalCatalog, report)
+        addon.access.starter = db.starterView == true and not db.activeSession
         addon.materials.addGatheringZones(spots, _G.TuFarmeoForeverMaterialNodeRows)
+        spots = addon.access.routes(spots, db)
         local previous = ({ "condores", "perlas", "pieles" })[db.selected] or db.selected
         selected = 1
         for index, spot in ipairs(spots) do
             if spot.id == previous then selected = index; break end
         end
+        if spots[selected].id ~= previous then db.selectedArea = nil end
         market.init(report)
         refreshTargetMarkers()
         session.init(db.sessions, guard, showReward, db, playerCharacter(), function(profession)
@@ -1722,11 +1757,11 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 end
                 for i, candidate in ipairs(spots) do
                     if candidate.id == spot.id then
-                        measurementRoute = {spotID = spot.id, itemID = row.itemID, gathering = row.gathering}
+                        local route = {spotID = spot.id, itemID = row.itemID, gathering = row.gathering, point = row.point}
                         if goalName then
                             db.goalItemID, db.goalItemName, db.goalItemCount = row.itemID, goalName, plannedCount
                         end
-                        selectSpot(i)
+                        selectSpot(i, nil, route)
                         return true
                     end
                 end
@@ -1767,6 +1802,8 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 professionStatus = professionStatus})
         SLASH_TUFARMEOFOREVER1 = "/tf"
         SlashCmdList.TUFARMEOFOREVER = guard("/tf", function(message)
+            local mode = message:match("^%s*catalogo%s*(%a*)%s*$")
+            if mode then addon.access.command(db, mode); return end
             if message:match("^%s*sonido%s+probar%s*$") then
                 if playRewardSound(true, true) then
                     print("Tu Farmeo Forever · prueba enviada al canal principal de sonido.")
@@ -1846,6 +1883,7 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
                 local stitched = type(api) == "table" and publicCall(api.IsStitched) == true
                 local metadata = _G.TuFarmeoForeverDataMeta or {}
+                if session.moneyDiagnostic then print(session.moneyDiagnostic()) end
                 print(("Tu Farmeo Forever · mapa: %s (%s) · modo: %s · marcas: %s · farmeos: %d · marcas calibradas: %d"):format(
                     mapReady and "listo" or "pendiente", tostring(mapID or "?"),
                     stitched and "OpenMap continuo" or "base", db.hideMapSpots and "ocultas" or "visibles", #spots, mapOutlineCount or 0))

@@ -37,7 +37,7 @@ TuFarmeoForeverLocalMarket = {
     ["badlands-whelps"] = {quotes = {{id = 4402, title = "Small Flame Sac"}}},
     ["tanaris-tortugas"] = {},
     ["tanaris-wastewander"] = {quotes = {{id = 4338, title = "Mageweave Cloth"}}},
-    ["stv-naga"] = {containers = true, quotes = {{id = 13926, title = "Golden Pearl"}, {id = 5500, title = "Iridescent Pearl"}}},
+    ["stv-naga"] = {quotes = {{id = 7973, title = "Big-mouth Clam"}}},
     ["feralas-hipogrifos"] = {},
     ["blasted-beasts"] = {},
     ["feralas-bestias"] = {},

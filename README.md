@@ -1,6 +1,6 @@
 # Tu Farmeo Forever
 
-Addon **beta** para WoW Forever. Te ayuda a elegir rutas de farmeo, comparar materiales y registrar sesiones.
+Addon **2.0 beta** para WoW Forever. Te ayuda a elegir rutas de farmeo, comparar materiales y registrar sesiones.
 
 ## Instalación
 
@@ -17,6 +17,12 @@ Funciona con el mapa normal y con OpenMap. Auctionator es opcional y se necesita
 - En la casa de subastas, usa **Escanear con Auctionator** y comienza el escaneo desde la pestaña de Auctionator.
 
 El precio de subasta es una estimación: el addon no puede saber si un objeto se vendió. Algunas rutas o precios pueden estar incompletos durante la beta.
+
+## Opciones de la beta
+
+- En **Top**, compara primero las rutas con más evidencia. El oro por hora depende de tu ritmo y de los precios del último escaneo.
+- Con `/tf materiales navidad` puedes buscar huevo pequeño, sal de roca y nieve de temporada.
+- Para ver solo rutas de inicio, escribe `/tf catalogo inicial` y luego `/reload`. Vuelve con `/tf catalogo completo` y `/reload`. Se conserva tu historial.
 
 ## Si algo falla
 

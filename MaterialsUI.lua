@@ -5,6 +5,7 @@ addon.materialsUI = ui
 
 local assets = "Interface\\Icons\\"
 local fallback = {
+    [6889] = "INV_Egg_01", [8150] = "INV_Misc_Dust_02", [17202] = "INV_Ammo_Snowball",
     [4306] = "INV_Fabric_Silk_01", [2589] = "INV_Fabric_Linen_01", [2592] = "INV_Fabric_Wool_01",
     [4338] = "INV_Fabric_Mageweave_01", [14047] = "INV_Fabric_PurpleFire_01", [14256] = "INV_Fabric_FelRag",
     [2770] = "INV_Ore_Copper_01", [2771] = "INV_Ore_Tin_01", [2772] = "INV_Ore_Iron_01",
@@ -79,6 +80,7 @@ local function unitPrice(quote, detail)
 end
 
 local sources = {
+    seasonal = "Solo durante el festival · Sin tasa pública",
     classic = "Referencia Classic; no validada en Forever",
     small = "Pocos datos para estimar",
     noPace = "Falta un ritmo fiable para esta ruta",
@@ -106,7 +108,11 @@ function ui.setup(spots, widgets, actions)
     local page, elapsed, poll, revision, sessionRevision, nodeMode, group = 1, 0, 0, nil, nil, nil, nil
     local matches, amounts, indexByItem = {}, {}, {}
     local useBags, returnSpot, returnItem = false, nil, nil
-    for _, item in ipairs(materials.catalog) do indexByItem[item[1]] = normalize(table.concat(item, " ")) end
+    for _, item in ipairs(materials.catalog) do
+        local winter = materials.winter[item[1]]
+        local tags = winter and (" navidad festival de invierno winter veil " .. winter.words) or ""
+        indexByItem[item[1]] = normalize(table.concat(item, " ") .. tags)
+    end
     local rows, cards = {}, {}
 
     local function build()
@@ -141,7 +147,8 @@ function ui.setup(spots, widgets, actions)
             if quote.status == "stale" or quote.status == "unknownAge" then return amber end
             return quote.status == "current" and normal or mute
         end
-        field(frame, "GameFontHighlightLarge", 18, 15, 400):SetText("Materiales")
+        addon.icon(frame, "ore", 18, 11, 22)
+        field(frame, "GameFontHighlightLarge", 48, 15, 200):SetText("Materiales")
         local subtitle = field(frame, "GameFontHighlightSmall", 18, 38, 488, mute)
         local returnToTop
         local backToTop = button(frame, "Volver a Top", 106, 555, panelHeight - 48, function()
@@ -170,6 +177,22 @@ function ui.setup(spots, widgets, actions)
             select, page = matches[current][1], math.ceil(current / pageSize)
             refresh()
         end))
+        local skipSearchChange
+        local winterButton = button(frame, "Festival de Invierno", 150, 270, panelHeight - 34, function()
+            group, page, returnSpot, returnItem = "Invierno", 1, nil, nil
+            skipSearchChange = true
+            search:SetText("")
+            skipSearchChange = false
+            search:ClearFocus()
+            refresh()
+        end)
+        winterButton:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Festival de Invierno · 15 dic – 2 ene")
+            GameTooltip:AddLine("Huevo pequeño, sal de roca y bolas de nieve. Comprueba su valor con tu último escaneo.", .8, .88, .98, true)
+            GameTooltip:Show()
+        end)
+        winterButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
         local clearButton = button(frame, "×", 33, 230, 468, function()
             search:SetText("")
             search:SetFocus()
@@ -311,7 +334,8 @@ function ui.setup(spots, widgets, actions)
                 if row.spot.target then GameTooltip:AddLine(row.spot.target,.93,.93,.93,true) end
                 if row.point then
                     GameTooltip:AddLine(("%s: %.0f, %.0f (aprox.)"):format(row.pointKind == "hotspot"
-                        and "Concentración de bajas observadas" or "Inicio del circuito", row.point[1]*100, row.point[2]*100),
+                        and "Concentración de bajas observadas" or row.pointKind == "seasonal" and "Nieve de temporada"
+                        or "Inicio del circuito", row.point[1]*100, row.point[2]*100),
                         .57,.8,.73,true)
                 end
                 if row.basis=="combat" then
@@ -455,9 +479,9 @@ function ui.setup(spots, widgets, actions)
             updatePlan()
         end
 
-        local skipSearchChange
         refresh = guard("Actualizar materiales", function(force, suppliedContext)
             local query = normalize(search:GetText())
+            placeholder:SetText(group == "Invierno" and "Buscar en Navidad…" or "Buscar: seda, torio, 4306…")
             placeholder:SetShown(query == "")
             clearButton:SetShown(query ~= "")
             matches = {}
@@ -524,6 +548,8 @@ function ui.setup(spots, widgets, actions)
                 end
                 if model.level < 1 then
                     explanation:SetText("Nivel sin confirmar · Vuelve a abrir el menú tras cargar.")
+                elseif materials.winter[select] then
+                    explanation:SetText(materials.winter[select].hint)
                 elseif model.gathering and model.skill == 0 then
                     explanation:SetText("Aprende " .. selectedItem[4] .. " para estimar el rendimiento.")
                 elseif model.gathering and model.skill == nil then
@@ -609,7 +635,13 @@ function ui.setup(spots, widgets, actions)
                 end
             end
             if selectedItem and (not cachedContext or cachedContext.level > 0) and #ranked == 0 and #leads == 0 then
-                explanation:SetText("No hay rutas compatibles con este personaje y material en el catálogo.")
+                if select == 6889 then
+                    explanation:SetText("Primera ruta de huevos desde el nivel 7 en Mulgore.")
+                elseif addon.access and addon.access.starter then
+                    explanation:SetText("Sin recorridos para este material en la vista inicial a tu nivel.")
+                else
+                    explanation:SetText("No hay rutas compatibles con este personaje y material en el catálogo.")
+                end
             end
             updateQuotes(force == true)
         end)
@@ -635,6 +667,7 @@ function ui.setup(spots, widgets, actions)
         end))
         return function(query, preferredSpot, onReturn)
             returnToTop = type(onReturn) == "function" and onReturn or nil
+            winterButton:SetText(materials.winterSeason() and "Navidad · Rutas" or "Festival de Invierno")
             backToTop:SetShown(returnToTop ~= nil)
             subtitle:SetText(returnToTop and "Desde Top · Cotización del escaneo y rutas para este material"
                 or "Elige qué necesitas · Compara rutas según tu nivel")

@@ -28,12 +28,12 @@ TuFarmeoForeverLocalCatalog = {
     {
         id = "tirisfal-tela", map = 1420, minLevel = 7,
         name = "Humanoides y no-muertos de Tirisfal", zone = "Claros de Tirisfal",
-        target = "Recorre los grupos de reaparición rápida al norte de Brill.", loot = "Linen Cloth, equipo verde, monedas",
+        target = "Empieza al suroeste de Brill y recorre los grupos de humanoides y no-muertos.", loot = "Linen Cloth, equipo verde, monedas",
         keywords = "paño de lino",
     },
     {
         id = "zephras-bandidos", map = 2521, minLevel = 6,
-        name = "Highlands Bandits", zone = "Zephras Isle",
+        name = "Bandidos de las tierras altas", zone = "Zephras Isle",
         target = "Caza bandidos en las tierras altas.", loot = "Linen Cloth, equipo verde, plata",
         keywords = "paño de lino",
     },
@@ -70,7 +70,7 @@ TuFarmeoForeverLocalCatalog = {
     },
     {
         id = "dun-morogh-espias", map = 1426, minLevel = 8,
-        name = "Dark Iron Spies", zone = "Dun Morogh",
+        name = "Espías Hierro Negro", zone = "Dun Morogh",
         target = "Busca a los espías en la zona de la misión de Kharanos.", loot = "Linen Cloth, bolsas, equipo verde",
         keywords = "paño de lino",
     },
@@ -82,8 +82,8 @@ TuFarmeoForeverLocalCatalog = {
     },
     {
         id = "barrens-venture", map = 1413, minLevel = 14,
-        name = "Goblin de Venture Co.", zone = "Los Baldíos",
-        target = "Busca grupos de la compañía al este de The Crossroads.", loot = "Tela, equipo verde, Waylaid Supplies",
+        name = "Goblins de Ventura y Cía.", zone = "Los Baldíos",
+        target = "Busca grupos de Ventura y Cía. en el extremo norte de Los Baldíos.", loot = "Tela, equipo verde, Waylaid Supplies",
     },
     {
         id = "barrens-harpias", map = 1413, minLevel = 14,
@@ -94,7 +94,7 @@ TuFarmeoForeverLocalCatalog = {
     {
         id = "westfall-cueva", map = 1436, minLevel = 14,
         name = "Humanoides de la Costa del Oro", zone = "Páramos de Poniente",
-        target = "Recorre la mina junto al litoral occidental.", loot = "Linen Cloth, Wool Cloth, equipo verde, plata",
+        target = "Explora los grupos Defias del sur. Evita atraer a varios enemigos al entrar a la mina.", loot = "Linen Cloth, Wool Cloth, equipo verde, plata",
         keywords = "paño de lino paño de lana",
         color = {.95, .72, .34},
     },
@@ -130,7 +130,7 @@ TuFarmeoForeverLocalCatalog = {
     {
         id = "redridge-gnolls", map = 1437, minLevel = 19,
         name = "Gnolls de Los Humedales", zone = "Los Humedales",
-        target = "Caza gnolls de reaparición rápida en la ribera al este de Whelgar.", loot = "Wool Cloth, equipo verde",
+        target = "Caza gnolls al este de Whelgar y revisa la ribera.", loot = "Wool Cloth, equipo verde",
         keywords = "paño de lana",
     },
     {
@@ -192,28 +192,29 @@ TuFarmeoForeverLocalCatalog = {
     {
         id = "swamp-jaguares", map = 1435, minLevel = 35,
         name = "Jaguares del Pantano", zone = "Pantano de las Penas",
-        target = "Caza Swamp Jaguars y vende sus colas. El desuello es opcional.", loot = "Long Soft Tail, cuero",
+        target = "Busca jaguares en el pantano y vende sus colas y bigotes. El desuello es opcional.", loot = "Long Soft Tail, Bristly Whisker, cuero",
         color = {.95, .72, .34},
     },
     {
-        id = "badlands-elementales", map = 1418, materialSplit = {[7067] = true, [7075] = true}, minLevel = 37, areaMinLevels = {37, 40, 40},
+        id = "badlands-elementales", map = 1418, materialSplit = {[7067] = true, [7075] = true}, minLevel = 37, areaMinLevels = {37, 42, 39},
         name = "Elementales de roca", zone = "Tierras Inhóspitas",
-        target = "Elige el campamento según el nivel indicado. El botín publicado está agregado entre los tres campamentos.", loot = "Objetos de vendedor, Solid Stone, Elemental Earth",
+        target = "Busca los menores al oeste, los de nivel 39–40 al sur y los superiores al suroeste.", loot = "Objetos de vendedor, Solid Stone, Elemental Earth",
     },
     {
         id = "riverglades-patriarcas", map = 2548, minLevel = 37,
-        name = "Wildplains Patriarch", zone = "Riverglades",
+        name = "Patriarcas de Riverglades", zone = "Riverglades",
         target = "Caza patriarcas y vende los objetos comunes. Agrega desuello si lo tienes.", loot = "Soft Bushy Tail, Bristly Whisker, Long Soft Tail",
     },
     {
         id = "riverglades-lobos", map = 2548, minLevel = 37,
         name = "Lobos de Riverglades", zone = "Riverglades",
-        target = "Recorre los grupos de lobos de reaparición rápida.", loot = "Soft Bushy Tail, Thick Furry Mane",
+        target = "Busca coyotes de las llanuras al sur. Vende la melena y compara el precio de la carne en subasta.", loot = "Thick Furry Mane, carne roja, colmillos",
     },
     {
         id = "stv-cableado", map = 1434, minLevel = 37,
         name = "Trituradoras de Venture Co.", zone = "Vega de Tuercespina",
-        target = "Prioriza las Venture Co. Shredders.", loot = "Fused Wiring, cableado, ingeniería",
+        target = "Busca los machacadores al este del lago Nazferiti. Hay geólogos cerca y las máquinas pueden escasear.", loot = "Fused Wiring, cableado, ingeniería",
+        keywords = "trituradora machacador ventura geólogos shredder",
     },
     {
         id = "badlands-whelps", map = 1418, minLevel = 40,
@@ -237,7 +238,7 @@ TuFarmeoForeverLocalCatalog = {
     {
         id = "stv-naga", map = 1434, minLevel = 43,
         name = "Naga y almejas del sur", zone = "Vega de Tuercespina",
-        target = "Caza naga, abre las almejas y revisa cofres cercanos.", loot = "Golden Pearl, Iridescent Pearl, tela, monedas",
+        target = "Busca exploradores naga en la costa suroeste. La estimación valora las almejas cerradas.", loot = "Almejas, carne de almeja si las abres, monedas",
     },
     {
         id = "feralas-hipogrifos", map = 1444, minLevel = 45,
@@ -364,7 +365,7 @@ TuFarmeoForeverLocalCatalog = {
     },
     {
         id = "golden-pearl", map = 1444,
-        name = "Perla dorada en la Isla del Terror", zone = "Feralas",
+        name = "Perla dorada en las islas de Feralas", zone = "Feralas",
         target = "Caza naga en la cueva y abre las almejas.", loot = "Golden Pearl, perla dorada",
         color = {.95, .72, .34},
     },
@@ -422,7 +423,7 @@ TuFarmeoForeverLocalCatalog = {
     {
         id = "larval-acid", map = 1423,
         name = "Ácido larval", zone = "Tierras de la Peste del Este",
-        target = "Caza Larval Worms en las Tierras de la Peste del Este.", loot = "Larval Acid",
+        target = "Busca gusanos carroñeros en el oeste de la zona.", loot = "Larval Acid",
     },
     {
         id = "ungoro-oozes", map = 1449,
