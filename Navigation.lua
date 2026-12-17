@@ -244,9 +244,10 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
 end
 
 -- Filter the already ranked results without recalculating AH data while typing.
-function navigation.filterTop(entries, query, ratedOnly)
+function navigation.filterTop(entries, query, ratedOnly, evidence)
     local normalize = addon.catalog.normalize
     local words, filtered, rated = {}, {}, 0
+    local counts = {all = 0, personal = 0, estimate = 0}
     for word in normalize(query):gmatch("%S+") do words[#words+1] = word end
     for _, entry in ipairs(entries) do
         local match = entry.total ~= nil or not ratedOnly
@@ -259,11 +260,16 @@ function navigation.filterTop(entries, query, ratedOnly)
             end
         end
         if match then
-            filtered[#filtered+1] = entry
-            if entry.total ~= nil then rated = rated + 1 end
+            local kind = entry.total ~= nil and (entry.personal and "personal" or "estimate")
+            counts.all = counts.all + 1
+            if kind then counts[kind] = counts[kind] + 1 end
+            if not evidence or evidence == "all" or kind == evidence then
+                filtered[#filtered+1] = entry
+                if kind then rated = rated + 1 end
+            end
         end
     end
-    return filtered, rated, #words > 0
+    return filtered, rated, #words > 0, counts
 end
 
 -- Journal values are snapshots, not live Auctionator quotes.
@@ -317,7 +323,7 @@ end
 function navigation.setup(spots, ui, actions)
     local panel, label, button, guard = ui.panel, ui.label, ui.button, ui.guard
     local top, menu, minimapButton, help, journal, renderJournal
-    local topWidth, topHeight, bridgeSpace = 554, 583, 62
+    local topWidth, topHeight, bridgeSpace = 554, 614, 62
     local showTop, setTopQuery, refreshTop
     local topExpanded, resumeTop
     local function fitTop()
@@ -343,7 +349,7 @@ function navigation.setup(spots, ui, actions)
 
         badge(top, "top", "INV_Misc_Coin_01", 18, 14, 36)
         label(top, "GameFontNormalLarge", 64, -13, 430):SetText("Top farmeos")
-        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText("Combate en solitario   ·   Clic para ver mapa   ·   Clic derecho para HUD")
+        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText("Compara rutas en solitario y elige qué farmear")
         accent(top, 18, 56, 518, 1, .21, .27, .35)
         local close = CreateFrame("Button", nil, top, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT", -4, -4)
@@ -365,14 +371,14 @@ function navigation.setup(spots, ui, actions)
         local placeholder = label(top, "GameFontHighlightSmall", 30, -70, 375)
         placeholder:SetText("Buscar por zona, enemigo o botín")
         placeholder:SetTextColor(.62,.69,.80)
-        local source = label(top, "GameFontHighlightSmall", 18, -136, 518)
+        local source = label(top, "GameFontHighlightSmall", 18, -167, 518)
         source:SetTextColor(.72,.76,.83)
-        local footer = label(top, "GameFontHighlightSmall", 122, -551, 310)
+        local footer = label(top, "GameFontHighlightSmall", 122, -582, 310)
         footer:SetJustifyH("CENTER")
 
         local materialCard = CreateFrame("Frame", "TuFarmeoForeverTopMaterial", top)
         materialCard:SetSize(518,54)
-        materialCard:SetPoint("TOPLEFT",18,-157)
+        materialCard:SetPoint("TOPLEFT",18,-188)
         local plate = materialCard:CreateTexture(nil,"BACKGROUND")
         plate:SetAllPoints()
         plate:SetColorTexture(.095,.17,.21,1)
@@ -399,8 +405,12 @@ function navigation.setup(spots, ui, actions)
         local rows, allResults, results = {}, {}, {}
         local level, page, followPlayer, includeProfessions, ratedOnly = playerLevel(), 1, true, false, false
         local ranked, marketRevision, sessionRevision
+        local evidence, evidenceTabs = "all", {}
+        local tabDefinitions = {
+            {"all", "Todas", 18}, {"personal", "Mi historial", 194}, {"estimate", "Estimaciones", 370},
+        }
         local prev, nextPage
-        local empty = label(top, "GameFontHighlight", 24, -204, 506)
+        local empty = label(top, "GameFontHighlight", 24, -235, 506)
         empty:SetJustifyH("CENTER")
         empty:SetMaxLines(3)
         local function render()
@@ -479,7 +489,7 @@ function navigation.setup(spots, ui, actions)
         end)
         local function refilter()
             local query = searchBox:GetText() or ""
-            local hasTerms
+            local hasTerms, counts
             material = actions.materials and addon.materialsUI.resolveMaterial(query) or nil
             materialCard:SetShown(material ~= nil)
             if material then
@@ -492,24 +502,42 @@ function navigation.setup(spots, ui, actions)
                 local shift = expanded and bridgeSpace or 0
                 top:SetSize(topWidth,topHeight+shift)
                 footer:ClearAllPoints()
-                footer:SetPoint("TOPLEFT",122,-551-shift)
+                footer:SetPoint("TOPLEFT",122,-582-shift)
                 empty:ClearAllPoints()
-                empty:SetPoint("TOPLEFT",24,-204-shift)
+                empty:SetPoint("TOPLEFT",24,-235-shift)
                 for i,row in ipairs(rows) do
                     row:ClearAllPoints()
-                    row:SetPoint("TOPLEFT",18,-158-(i-1)*63-shift)
+                    row:SetPoint("TOPLEFT",18,-189-(i-1)*63-shift)
                 end
                 fitTop()
             end
-            results, ranked, hasTerms = navigation.filterTop(allResults, query, ratedOnly)
+            results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence)
+            for _, tab in ipairs(tabDefinitions) do
+                local key, caption = tab[1], tab[2]
+                local widget = evidenceTabs[key]
+                widget:SetText(("%s%s · %d"):format(evidence == key and "• " or "", caption, counts[key]))
+                if evidence == key then widget:LockHighlight() else widget:UnlockHighlight() end
+            end
             placeholder:SetShown(query == "")
             clearSearch:SetEnabled(query ~= "")
             empty:SetText(material and ("No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales.")
+                or evidence == "personal" and (hasTerms
+                    and "No hay sesiones tuyas para esta búsqueda.\nPrueba otra zona o cambia a Todas."
+                    or "Todavía no hay sesiones tuyas elegibles.\nPrueba Estimaciones para elegir una ruta y medirla.")
+                or evidence == "estimate" and "No hay estimaciones con estos filtros.\nCambia a Todas para ver las demás rutas."
                 or hasTerms and "No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro."
                 or ratedOnly and "No hay rutas con oro/h.\nDesactiva el filtro para ver las demás."
                 or "No hay farmeos en solitario con estos requisitos.\nPrueba otro nivel o incluye profesiones.")
             empty:SetShown(#results == 0)
             render()
+        end
+        for _, tab in ipairs(tabDefinitions) do
+            local key, caption, x = tab[1], tab[2], tab[3]
+            evidenceTabs[key] = headerButton(caption, 166, x, 128, function()
+                if evidence == key then return end
+                evidence, page = key, 1
+                refilter()
+            end)
         end
         local function refresh()
             local itemLevel
@@ -578,7 +606,7 @@ function navigation.setup(spots, ui, actions)
             local row = CreateFrame("Button", nil, top)
             row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             row:SetSize(518, 58)
-            row:SetPoint("TOPLEFT", 18, -158 - (i - 1) * 63)
+            row:SetPoint("TOPLEFT", 18, -189 - (i - 1) * 63)
             local background = row:CreateTexture(nil, "BACKGROUND")
             background:SetAllPoints()
             background:SetColorTexture(.078, .105, .15, i % 2 == 0 and .95 or .75)

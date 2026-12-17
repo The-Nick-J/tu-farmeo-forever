@@ -20,6 +20,7 @@ El precio de subasta es una estimación: el addon no puede saber si un objeto se
 
 ## Opciones de la beta
 
+- En **Top**, usa **Mi historial** para ver rutas con mediciones tuyas y **Estimaciones** para descubrir otras con oro/h calculado. Las pestañas mantienen tu búsqueda y cuentan las coincidencias.
 - En **Top**, compara primero las rutas con más evidencia. El oro por hora depende de tu ritmo y de los precios del último escaneo.
 - Con `/tf materiales navidad` puedes buscar huevo pequeño, sal de roca y nieve de temporada.
 - Para ver solo rutas de inicio, escribe `/tf catalogo inicial` y luego `/reload`. Vuelve con `/tf catalogo completo` y `/reload`. Se conserva tu historial.

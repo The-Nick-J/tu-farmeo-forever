@@ -301,6 +301,33 @@ assert(at(38, TuFarmeoForeverDB.sessions)[1].sessions == nil)
 SlashCmdList.TUFARMEOFOREVER("top")
 assert(firstRow.title:GetText() == easy.id and firstRow.combat:GetText():find("Tu historial", 1, true))
 assert(firstRow.amount:GetText():find("12,00 oro/h", 1, true))
+-- Evidence tabs reuse the current query and ranked results, with counts for both views.
+local function evidenceTab(caption)
+    for _, f in ipairs(top.children) do
+        if f.kind=="Button" and type(f:GetText())=="string" and f:GetText():find(caption .. " · ",1,true) then return f end
+    end
+    error("Missing tab " .. caption)
+end
+local personalTab, estimateTab, allTab = evidenceTab("Mi historial"), evidenceTab("Estimaciones"), evidenceTab("Todas")
+local box = assert(TuFarmeoForeverTopSearch)
+local savedEstimate = addon.market.estimate
+addon.market.estimate = function() error("Changing tabs must not query the market again") end
+personalTab.scripts.OnClick(personalTab)
+assert(personalTab:GetText()=="• Mi historial · 1" and firstRow.entry.personal)
+for _, f in ipairs(top.children) do
+    if f.entry then assert(f.entry.personal) end
+end
+box:SetText("dificil"); box.scripts.OnTextChanged(box)
+assert(not firstRow.entry and personalTab:GetText()=="• Mi historial · 0")
+estimateTab.scripts.OnClick(estimateTab)
+assert(box:GetText()=="dificil" and estimateTab:GetText()=="• Estimaciones · 1")
+assert(firstRow.entry.spot.id==hard.id and not firstRow.entry.personal)
+box:SetText(""); box.scripts.OnTextChanged(box)
+assert(firstRow.entry.spot.id~=easy.id, "personal performance must not appear in Estimaciones")
+allTab.scripts.OnClick(allTab)
+assert(firstRow.entry.spot.id==easy.id and firstRow.entry.personal)
+addon.market.estimate = savedEstimate
+
 local split = route("Sectores", 30)
 local splitLevels = {[split.id] = {areas = {{min = 30, max = 32}, {min = 34, max = 37}}}}
 local splitRows, splitCount = rank({split}, splitLevels, 38, 24, "HUNTER",
