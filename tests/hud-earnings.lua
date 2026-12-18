@@ -69,6 +69,8 @@ local function detailsInclude(pattern)
     end
 end
 assert(detailsInclude("Oro/h disponible al minuto"))
+assert(detailsInclude("Paño de seda ×2"))
+assert(not detailsInclude("6.60 oro/h"))
 chat("CHAT_MSG_MONEY",2,"Loot money")
 balance=balance+200
 event("PLAYER_MONEY")
@@ -76,7 +78,12 @@ advance(59); tick()
 assert(value("MONEDAS RECOGIDAS")==coin(2,"Silver"))
 assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"), tostring(value("BOTÍN SI LO VENDES")) .. " | " .. table.concat(messages,"; "))
 assert(value("ORO/H ESTIMADO")=="7.80")
-assert(detailsInclude("7.80 oro/h potencial"))
+assert(detailsInclude("7.80 oro/h potencial · ritmo preliminar"))
+assert(detailsInclude("Monedas recogidas: " .. coin(2, "Silver"):gsub(":13:13", ":11:11") .. "  ·  1.20 oro/h"))
+assert(detailsInclude("Vendedor: " .. coin(11, "Silver"):gsub(":13:13", ":11:11") .. "  ·  6.60 oro/h"))
+press("Ocultar")
+assert(not detailsInclude("BOTÍN DE MAYOR VALOR ESTIMADO"))
+press("Detalles")
 press("Pausar")
 advance(20); tick()
 assert(value("TIEMPO ACTIVO")=="01:00")
@@ -84,5 +91,17 @@ assert(value("ORO/H ESTIMADO")=="7.80")
 press("Detener")
 assert(value("MONEDAS RECOGIDAS")==coin(2,"Silver"))
 assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"), tostring(value("BOTÍN SI LO VENDES")) .. " | " .. table.concat(messages,"; "))
+press("Detalles")
+assert(detailsInclude("DESGLOSE GUARDADO"))
+assert(detailsInclude("Paño de seda ×2"))
+local leaders = addon.session.lootLeaders({
+    c={itemID=3, quantity=2, totalCopper=30},
+    z={itemID=4, quantity=1, totalCopper=25},
+    b={itemID=2, quantity=3, totalCopper=30},
+    a={itemID=1, quantity=2, totalCopper=100},
+    invalid={itemID=5, quantity=0, totalCopper=100000},
+    unknown={itemID=6, quantity=1, totalCopper=0},
+})
+assert(#leaders==3 and leaders[1].key=="a" and leaders[2].key=="b" and leaders[3].key=="c")
 assert(#messages==0, table.concat(messages,"\n"))
 io.write("OK: HUD separa monedas y botín desde el primer objeto; tasa al minuto y valores al pausar o guardar\n")

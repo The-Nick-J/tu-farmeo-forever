@@ -416,7 +416,8 @@ local function refreshTimer(force)
             elapsed, saved = result.seconds, true
             total = { coins=result.coins or 0, vendor=result.vendor or 0, auction=result.auction or 0,
                 missing=result.missing, quantity=entry.lootQuantity or 0,
-                available=entry.captureAvailable, skipped=result.skipped, best=entry.bestRewardCopper }
+                available=entry.captureAvailable, skipped=result.skipped, best=entry.bestRewardCopper,
+                leaders=detailsOpen and session.lootLeaders(entry.loot) }
         end
     end
     local seconds = math.floor(elapsed or 0)
@@ -466,7 +467,7 @@ local function refreshTimer(force)
         if (db.goalItemCount or 0) > 0 then progress = count / db.goalItemCount end
     end
     setTextIfChanged(goalLine, goalText or (saved and "Revisa el botín en Historial." or
-        total and (hourly and "Detalles separa monedas, vendedor y subasta." or "El oro/h estimado aparece al minuto.")
+        total and (hourly and "Detalles muestra el ritmo por fuente y tu mejor botín." or "El oro/h estimado aparece al minuto.")
         or "Busca una ruta o inicia el registro."))
     goalTrack:SetShown(progress ~= nil)
     goalFill:SetShown(progress ~= nil and progress > 0)
@@ -476,11 +477,40 @@ local function refreshTimer(force)
     setTextIfChanged(status, state)
 
     if detailsOpen then
-        local text = ("%s\n%s\n\n%s"):format(addon.enemyNames.targetText(spot), spot.loot, personalSummary)
+        local context = ("|cff9eb2c8RUTA E HISTORIAL|r\n%s\n%s\n%s"):format(
+            addon.enemyNames.targetText(spot), spot.loot, personalSummary or "")
+        local text = context
         if total then
-            local hourlyText = hourly and ("%.2f oro/h potencial"):format(hourly) or "Oro/h disponible al minuto"
-            text = text .. ("\n\nMonedas recogidas %.4f · Vendedor %.4f · AH neta potencial %.4f\n%s · %d objetos · %d sin valor"):format(
-                total.coins / 10000, total.vendor / 10000, total.auction / 10000, hourlyText, total.quantity, total.missing)
+            local heading = saved and "DESGLOSE GUARDADO" or "DESGLOSE DE ESTA SESIÓN"
+            local function sourceLine(name, amount)
+                local pace = hourly and ("  ·  %.2f oro/h"):format(amount * .36 / elapsed) or ""
+                return ("%s: %s%s"):format(name, coinText(amount, 11, true), pace)
+            end
+            local rateNote = not hourly and "Oro/h disponible al minuto"
+                or (seconds < 300 and ("%.2f oro/h potencial · ritmo preliminar"):format(hourly)
+                    or ("%.2f oro/h potencial"):format(hourly))
+            local lines = {
+                "|cffffd489" .. heading .. "|r",
+                sourceLine("Monedas recogidas", coinsCopper),
+                sourceLine("Vendedor", total.vendor or 0),
+                sourceLine("Subasta neta (estimada)", total.auction or 0),
+                rateNote,
+                ("%d objetos · %d sin valor"):format(total.quantity, total.missing),
+            }
+            if total.leaders and #total.leaders > 0 then
+                lines[#lines + 1] = "\n|cff9eb2c8BOTÍN DE MAYOR VALOR ESTIMADO|r"
+                for _, row in ipairs(total.leaders) do
+                    local item = row.item
+                    local name = type(item.link) == "string" and item.link:match("|h%[(.-)%]|h")
+                    local source = item.source == "Auctionator" and "AH" or "vendedor"
+                    lines[#lines + 1] = ("%s ×%d · %s · %s"):format(
+                        name or ("Objeto " .. item.itemID), item.quantity,
+                        coinText(item.totalCopper, 11, true), source)
+                end
+            elseif total.quantity == 0 then
+                lines[#lines + 1] = "Aún no hay botín registrado."
+            end
+            text = table.concat(lines, "\n") .. "\n\n" .. context
         end
         if setTextIfChanged(details, text) or force then
             local height = hudHeight + details:GetStringHeight() + 8

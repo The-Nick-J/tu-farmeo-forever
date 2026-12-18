@@ -402,10 +402,39 @@ function session.running()
     return active ~= nil
 end
 
+local function nonnegative(value)
+    if type(value) == "number" and value >= 0 and value < math.huge then return value end
+end
+
+-- Keep only the three most valuable stacks; never sort the entire bag on a HUD tick.
+local function keepLootLeader(leaders, key, item)
+    if type(item) ~= "table" or not nonnegative(item.totalCopper) or item.totalCopper <= 0
+        or not scopeMapID(item.quantity) or not scopeMapID(item.itemID) then return end
+    key = tostring(key)
+    for index = 1, 3 do
+        local other = leaders[index]
+        if not other or item.totalCopper > other.item.totalCopper
+            or item.totalCopper == other.item.totalCopper and key < other.key then
+            table.insert(leaders, index, {key = key, item = item})
+            leaders[4] = nil
+            return
+        end
+    end
+end
+
+function session.lootLeaders(loot)
+    local leaders = {}
+    if type(loot) == "table" then
+        for key, item in pairs(loot) do keepLootLeader(leaders, key, item) end
+    end
+    return leaders
+end
+
 local function totals(snapshot)
     local result = { coins = active.coins, vendor = 0, auction = 0, missing = 0, noAuction = 0, quantity = 0,
         skipped = active.skipped, available = active.available }
     result.lootByID = {}
+    if not snapshot then result.leaders = {} end
     if snapshot then result.loot = {} end
     for key, item in pairs(active.items) do
         local quote, units = quoteItem(item, snapshot), item.quantity
@@ -429,6 +458,13 @@ local function totals(snapshot)
                 vendorUnitCopper = quote.vendorUnitCopper, vendorTotalCopper = vendor,
                 totalCopper = source == "Auctionator" and net or (vendor or 0),
             }
+        elseif value > 0 then
+            -- Reject stacks that cannot enter the bounded list without allocating a row.
+            local third = result.leaders[3]
+            if not third or value >= third.item.totalCopper then
+                keepLootLeader(result.leaders, key, {itemID=item.id, link=item.link,
+                    quantity=units, source=source, totalCopper=value})
+            end
         end
     end
     return result
@@ -502,10 +538,6 @@ function session.latestLoot(sessionsBySpot, spotID, character)
         local entry = list[i]
         if entry.capture == "loot" and entry.character == character then return entry end
     end
-end
-
-local function nonnegative(value)
-    if type(value) == "number" and value >= 0 and value < math.huge then return value end
 end
 
 local function goalSnapshot()
