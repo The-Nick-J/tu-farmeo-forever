@@ -579,19 +579,26 @@ function session.recap(entry)
     return r
 end
 
+-- false explicitly requests the complete list for paged history.
 function session.history(sessionsBySpot, character, limit)
     local entries = {}
+    if not character then return entries end
     for spotID, list in pairs(sessionsBySpot or {}) do
-        for _, entry in ipairs(list) do
+        for index, entry in ipairs(list) do
             if entry.capture == "loot" and entry.character == character then
-                entries[#entries + 1] = {spotID = spotID, entry = entry}
+                entries[#entries + 1] = {spotID = spotID, entry = entry, archiveIndex = index}
             end
         end
     end
     table.sort(entries, function(a, b)
-        return (a.entry.capturedAt or 0) > (b.entry.capturedAt or 0)
+        local timeA, timeB = nonnegative(a.entry.capturedAt) or 0, nonnegative(b.entry.capturedAt) or 0
+        if timeA ~= timeB then return timeA > timeB end
+        if a.spotID ~= b.spotID then return a.spotID < b.spotID end
+        return a.archiveIndex > b.archiveIndex
     end)
-    while #entries > (limit or 10) do table.remove(entries) end
+    if limit ~= false then
+        while #entries > (limit or 10) do table.remove(entries) end
+    end
     return entries
 end
 

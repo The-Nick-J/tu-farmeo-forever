@@ -533,7 +533,39 @@ SlashCmdList.TUFARMEOFOREVER("historial")
 local historyPanel = assert(TuFarmeoForeverJournal)
 local historyMap = assert(child(historyPanel, "Button", "Ver en el mapa"))
 assert(historyPanel:IsVisible() and historyMap:IsVisible())
-closeTo(historyPanel.scale, (360 - 16) / 602)
+closeTo(historyPanel.scale, (360 - 16) / 636)
+-- Only this character's stored runs are paginated, with stable ties and an intact receipt.
+local runs = TuFarmeoForeverDB.sessions["Otra ruta"]
+for i = 1, 10 do
+    runs[#runs+1] = {character="test-character", capture="loot", capturedAt=i, seconds=360,
+        coinsCopper=i, vendorCopper=0, auctionNetCopper=0}
+end
+runs[#runs+1] = {character="other-character", capture="loot", capturedAt=1000, seconds=360}
+runs[#runs+1] = {character="test-character", capture="loot", capturedAt=1, seconds=360,
+    coinsCopper=77, vendorCopper=0, auctionNetCopper=0}
+SlashCmdList.TUFARMEOFOREVER("historial")
+local function pageIs(label) assert(child(historyPanel,"FontString",label)) end
+local prev = assert(child(historyPanel,"Button","Anterior"))
+local nextPage = assert(child(historyPanel,"Button","Siguiente"))
+local filter = assert(child(historyPanel,"Button","Solo esta ruta"))
+pageIs("1–8 de 13 sesiones")
+assert(not prev:IsEnabled() and nextPage:IsEnabled())
+click(nextPage)
+pageIs("9–13 de 13 sesiones")
+assert(prev:IsEnabled() and not nextPage:IsEnabled())
+local oldRow
+for _, row in ipairs(historyPanel.children) do
+    if row.record and row.record.entry.coinsCopper==77 then oldRow=row end
+end
+click(assert(oldRow))
+click(filter)
+pageIs("9–12 de 12 sesiones")
+assert(filter:GetText()=="Ver todas las rutas")
+click(filter)
+pageIs("9–13 de 13 sesiones")
+click(prev)
+pageIs("1–8 de 13 sesiones")
+assert(#runs==13 and addon.session.live()==activeTotals)
 local missingRouteRow
 for _, row in ipairs(historyPanel.children) do
     if row.record and row.record.spotID == "Eliminada" then missingRouteRow = row end

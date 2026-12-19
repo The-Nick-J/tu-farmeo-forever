@@ -36,6 +36,8 @@ function methods:GetText() return self.text end
 function methods:GetName() return self.name end
 function methods:GetStringHeight() return 12 end
 function methods:SetSize(width, height) self.width, self.height = width, height end
+function methods:SetEnabled(enabled) self.enabled=enabled end
+function methods:IsEnabled() return self.enabled ~= false end
 function methods:SetScale(scale) self.scale = scale end
 function methods:GetSize() return self.width, self.height end
 function methods:GetWidth() return self.width end

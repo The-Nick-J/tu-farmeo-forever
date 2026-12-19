@@ -1859,7 +1859,7 @@ init:SetScript("OnEvent", guard("Inicio", function(_, event, name)
                 personalRate = function(spot, level, class)
                     return session.personalRate(db.sessions, spot.id, playerCharacter(), level, class)
                 end,
-                history = function() return session.history(db.sessions, playerCharacter(), 8) end,
+                history = function() return session.history(db.sessions, playerCharacter(), false) end,
                 isCrowded = function(spotID)
                     local stamp = db.crowdedSpots and db.crowdedSpots[spotID]
                     local age = stamp and GetServerTime() - stamp
