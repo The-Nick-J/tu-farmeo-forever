@@ -16,19 +16,20 @@ Funciona con el mapa normal y con OpenMap. Auctionator es opcional y se necesita
 
 ## Quick start in English
 
-Open `/tf top` for farms at your level or `/tf materials` to compare gathering routes. Search in English or Spanish. Click **Map** to locate a farm or **Open HUD** and **Start** to track loot. Use `/tf history` to review sessions. Auctionator is optional. A scan updates auction prices, and estimated sales are separate from coins collected.
+Open `/tf top` for farms at your level or `/tf materials` to compare gathering routes. Search in English or Spanish. Click **Map** to locate a farm or **Open HUD** and **Start** to track loot. Use **Compact** to shrink the HUD and `/tf history` to review sessions by route. Auctionator is optional. A scan updates auction prices, and estimated sales are separate from coins collected.
 
 ## Uso básico
 
 - Pulsa el icono del minimapa para abrir **Top farmeos**, **Materiales**, **Buscar farmeos** o **Historial**. También puedes usar `/tf`, `/tf top`, `/tf materiales` y `/tf buscar`.
 - En el mapa, pasa el cursor por una zona para ver detalles; selecciónala para abrir su ficha o centrar el mapa.
-- Inicia una sesión desde una ruta para registrar monedas y botín. El HUD y el historial separan las monedas recogidas del valor estimado de los objetos.
+- Inicia una sesión desde una ruta para registrar monedas y botín. El HUD separa las monedas del valor estimado del botín. Pulsa **Compactar** para reducirlo o abre **Historial** para comparar sesiones por ruta.
 - En la casa de subastas, pulsa **Actualizar precios · Tu Farmeo Forever**. En Top, usa la rueda sobre una ruta para recorrer su botín y comparar precios unitarios.
 
 El precio de subasta es una estimación: el addon no puede saber si un objeto se vendió. Algunas rutas o precios pueden estar incompletos durante la beta.
 
 ## Opciones de la beta
 
+- En **Top**, usa **Mi historial** para ver rutas con mediciones tuyas y **Estimaciones** para descubrir otras con oro/h calculado. Las pestañas mantienen tu búsqueda y cuentan las coincidencias.
 - En **Top**, compara primero las rutas con más evidencia. El oro por hora depende de tu ritmo y de los precios del último escaneo.
 - Con `/tf materiales navidad` puedes buscar huevo pequeño, sal de roca y nieve de temporada.
 - Para ver solo rutas de inicio, escribe `/tf catalogo inicial` y luego `/reload`. Vuelve con `/tf catalogo completo` y `/reload`. Se conserva tu historial.

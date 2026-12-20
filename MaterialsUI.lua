@@ -38,7 +38,8 @@ local function bagsOnly(id)
 end
 
 local function normalize(value)
-    value = tostring(value or ""):lower()
+    -- Byte-wise lower() can corrupt UTF-8 on Windows before accent folding.
+    value = tostring(value or ""):gsub("[A-Z]", string.lower)
     for accented, ordinary in pairs({["á"]="a",["é"]="e",["í"]="i",["ó"]="o",["ú"]="u",["ñ"]="n",["ü"]="u",
         ["Á"]="a",["É"]="e",["Í"]="i",["Ó"]="o",["Ú"]="u",["Ñ"]="n",["Ü"]="u"}) do
         value = value:gsub(accented, ordinary)

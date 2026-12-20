@@ -1,0 +1,130 @@
+-- Exercise the HUD that /tf opens, using actual loot and wallet events.
+local addon = {}
+local frames, messages, advance = dofile("tests/support/fake-ui.lua")
+local tick
+C_Timer.After = function() end
+C_Timer.NewTicker = function(interval, callback)
+    assert(interval == 1)
+    tick = callback
+    return {Cancel = function() end}
+end
+local balance = 1000
+function GetMoney() return balance end
+function GetServerTime() return 10000 end
+LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE = "Botín: %s", "Botín: %sx%d"
+local link = "|Hitem:4306:0:0:0:0:0:0:0|h[Paño de seda]|h"
+C_Item = {GetItemInfo=function() return "Paño de seda", link, 1, 1, 1, "", "", 20, "", 12345, 550, 0, 0, 0 end}
+TuFarmeoForeverDB = {selected="needles-harpias", rewardEffects=false, rewardSound=false}
+C_Map = {GetBestMapForUnit=function() return 1441 end}
+for line in io.lines("TuFarmeoForever.toc") do
+    local file = line:match("^%s*([^#%s]%S*%.lua)%s*$")
+    if file then assert(loadfile(file))("TuFarmeoForever", addon) end
+end
+local function event(name, ...)
+    for _, frame in ipairs(frames) do
+        if frame.events and frame.events[name] then frame.scripts.OnEvent(frame, name, ...) end
+    end
+end
+local function chat(name, lineID, text)
+    event(name, text, "", "", "", "", "", 0, 0, "", 0, lineID)
+end
+local function button(label)
+    for _, f in ipairs(frames) do
+        if f.kind=="Button" and f:IsVisible() and f:GetText()==label then return f end
+    end
+    error("Missing button: " .. label)
+end
+local function press(label)
+    local b=button(label)
+    b.scripts.OnClick(b)
+end
+event("ADDON_LOADED", "TuFarmeoForever")
+SlashCmdList.TUFARMEOFOREVER("")
+local hud=button("Iniciar").parent
+local function value(caption)
+    for i, f in ipairs(hud.children) do
+        if f.kind=="FontString" and f:GetText()==caption then
+            local nextFont=assert(hud.children[i+1])
+            assert(nextFont.kind=="FontString" and nextFont:IsVisible())
+            return nextFont:GetText()
+        end
+    end
+    error("Missing caption: " .. caption)
+end
+local function coin(amount, metal)
+    return ("%d |TInterface\\MoneyFrame\\UI-%sIcon:13:13|t"):format(amount,metal)
+end
+assert(value("MONEDAS RECOGIDAS")=="—" and value("BOTÍN SI LO VENDES")=="—")
+press("Iniciar")
+assert(value("MONEDAS RECOGIDAS")==coin(0,"Copper"))
+chat("CHAT_MSG_LOOT",1,"Botín: "..link.."x2")
+advance(1); tick()
+assert(value("MONEDAS RECOGIDAS")==coin(0,"Copper"))
+assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"), tostring(value("BOTÍN SI LO VENDES")) .. " | " .. table.concat(messages,"; "))
+assert(value("ORO/H ESTIMADO")=="—")
+press("Detalles")
+local function detailsInclude(pattern)
+    for _, f in ipairs(hud.children) do
+        if f.kind=="FontString" and f:IsVisible() and (f:GetText() or ""):find(pattern,1,true) then return true end
+    end
+end
+assert(detailsInclude("Oro/h disponible al minuto"))
+assert(detailsInclude("Paño de seda ×2"))
+assert(not detailsInclude("6.60 oro/h"))
+chat("CHAT_MSG_MONEY",2,"Loot money")
+balance=balance+200
+event("PLAYER_MONEY")
+advance(59); tick()
+assert(value("MONEDAS RECOGIDAS")==coin(2,"Silver"))
+assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"), tostring(value("BOTÍN SI LO VENDES")) .. " | " .. table.concat(messages,"; "))
+assert(value("ORO/H ESTIMADO")=="7.80")
+assert(detailsInclude("7.80 oro/h potencial · ritmo preliminar"))
+assert(detailsInclude("Monedas recogidas: " .. coin(2, "Silver"):gsub(":13:13", ":11:11") .. "  ·  1.20 oro/h"))
+assert(detailsInclude("Vendedor: " .. coin(11, "Silver"):gsub(":13:13", ":11:11") .. "  ·  6.60 oro/h"))
+press("Ocultar")
+assert(not detailsInclude("BOTÍN DE MAYOR VALOR ESTIMADO"))
+press("Detalles")
+local fullHeight = hud:GetHeight()
+local sessionBefore = addon.session.live()
+SlashCmdList.TUFARMEOFOREVER("meta objeto Paño de seda 10")
+press("Compactar")
+assert(hud:GetHeight()==205 and fullHeight>205 and TuFarmeoForeverDB.hudCompact)
+assert(addon.session.live()==sessionBefore and TuFarmeoForeverDB.goalItemCount==10)
+assert(detailsInclude("Meta · 2 / 10"))
+assert(not detailsInclude("BOTÍN DE MAYOR VALOR ESTIMADO"))
+assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"))
+assert(button("Mapa"):IsVisible() and button("Meta"):IsVisible())
+local function buttonHidden(text)
+    for _, f in ipairs(hud.children) do
+        if f.kind=="Button" and f:GetText()==text then return not f:IsVisible() end
+    end
+end
+assert(buttonHidden("Historial") and buttonHidden("Detalles"))
+hud:Hide()
+SlashCmdList.TUFARMEOFOREVER("")
+assert(button("Ampliar") and hud:GetHeight()==205)
+press("Pausar")
+advance(20); tick()
+assert(value("TIEMPO ACTIVO")=="01:00")
+assert(value("ORO/H ESTIMADO")=="7.80")
+press("Ampliar")
+assert(hud:GetHeight()==321 and not TuFarmeoForeverDB.hudCompact)
+assert(detailsInclude("Meta · 2 / 10") and button("Historial"):IsVisible())
+assert(addon.session.live()==sessionBefore)
+press("Detener")
+assert(value("MONEDAS RECOGIDAS")==coin(2,"Silver"))
+assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"), tostring(value("BOTÍN SI LO VENDES")) .. " | " .. table.concat(messages,"; "))
+press("Detalles")
+assert(detailsInclude("DESGLOSE GUARDADO"))
+assert(detailsInclude("Paño de seda ×2"))
+local leaders = addon.session.lootLeaders({
+    c={itemID=3, quantity=2, totalCopper=30},
+    z={itemID=4, quantity=1, totalCopper=25},
+    b={itemID=2, quantity=3, totalCopper=30},
+    a={itemID=1, quantity=2, totalCopper=100},
+    invalid={itemID=5, quantity=0, totalCopper=100000},
+    unknown={itemID=6, quantity=1, totalCopper=0},
+})
+assert(#leaders==3 and leaders[1].key=="a" and leaders[2].key=="b" and leaders[3].key=="c")
+assert(#messages==1 and messages[1]:find("meta fijada",1,true), table.concat(messages,"\n"))
+io.write("OK: HUD separa monedas y botín desde el primer objeto; tasa al minuto y valores al pausar o guardar\n")

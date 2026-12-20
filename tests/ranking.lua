@@ -1,6 +1,8 @@
 local addon = {}
 local frames, methods = {}, {}
-local now, playerLevel = 0, 38
+local now, playerLevel, balance = 0, 38, 0
+function GetMoney() return balance end
+function PlaySoundFile() return true end
 LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE = "Recibes botín: %s", "Recibes botín: %sx%d"
 YOU_LOOT_MONEY, GOLD_AMOUNT = "Obtienes %s", "%d oro"
 
@@ -94,7 +96,7 @@ local levels = {
 local models = {
     [easy.id] = {pace = 100, coin = 300, drops = {{120, 1, 500}}, source = "Fixture", sample = 40,
         enemyIDs = {1024}, targets = "Objetivos de la muestra"},
-    [hard.id] = {pace = 100, coin = 70, drops = {{123, 1, 200, true}}},
+    [hard.id] = {pace = 100, coin = 70, sample = 40, drops = {{123, 1, 200, true}}},
 }
 
 local function addRoute(id, attributes, enemies, model)
@@ -186,7 +188,7 @@ for _, element in ipairs(top.children) do
     if element.kind == "Button" and element.entry then firstRow = element; break end
 end
 assert(firstRow and firstRow.title:GetText() == easy.id)
-assert(firstRow.combat:GetText():find("Ritmo estimado", 1, true))
+assert(firstRow.combat:GetText():find("Estimación", 1, true))
 firstRow.scripts.OnEnter(firstRow)
 local card = assert(TuFarmeoForeverHoverCard)
 assert(card:IsShown() and child(card, "FontString", "Paño de lino"))
@@ -208,7 +210,7 @@ assert(firstRow.title:GetText() == easy.id)
 price = 2500
 auctionUpdate()
 top.scripts.OnUpdate(top, .4)
-assert(firstRow.title:GetText() == hard.id and firstRow.amount:GetText() == "~10.64 oro/h")
+assert(firstRow.title:GetText() == hard.id and firstRow.amount:GetText() == "~10,64 oro/h")
 age = 4
 auctionUpdate()
 top.scripts.OnUpdate(top, .4)
@@ -233,7 +235,7 @@ for _, frame in ipairs(UIParent.children) do
     assert(not child(frame, "Button", "Guardar"))
 end
 assert(child(hud, "FontString", "Lista para iniciar"))
-for _, title in ipairs({"TIEMPO ACTIVO", "MONEDAS RECOGIDAS", "ORO/H ESTIMADO", "—"}) do
+for _, title in ipairs({"TIEMPO ACTIVO", "MONEDAS RECOGIDAS", "ORO/H ESTIMADO", "BOTÍN SI LO VENDES", "—"}) do
     assert(child(hud, "FontString", title))
 end
 assert(child(hud, "Button", "Materiales") and child(hud, "Button", "Buscar") and child(hud, "Button", "Top") and child(hud, "Button", "Historial"))
@@ -265,6 +267,10 @@ for _, frame in ipairs(frames) do
         frame.scripts.OnEvent(frame, "CHAT_MSG_MONEY", "Obtienes 2 oro", "", "", "", "", "", 0, 0, "", 0, 1)
     end
 end
+balance = balance + 20000
+for _, frame in ipairs(frames) do
+    if frame.events.PLAYER_MONEY then frame.scripts.OnEvent(frame, "PLAYER_MONEY") end
+end
 now = now + 600
 SlashCmdList.TUFARMEOFOREVER("")
 assert(hud:IsShown())
@@ -281,7 +287,7 @@ ticker.tick()
 assert(timeLabel:GetText() == "10:01" and timeLabel.textWrites == writes + 1)
 now = now - 1
 assert(child(hud, "FontString", "En curso"))
-assert(child(hud, "FontString", "2 |TInterface\\MoneyFrame\\UI-GoldIcon:16:16|t  00 |TInterface\\MoneyFrame\\UI-SilverIcon:16:16|t"))
+assert(child(hud, "FontString", "2 |TInterface\\MoneyFrame\\UI-GoldIcon:13:13|t"))
 assert(not hudLoot:IsShown())
 start.scripts.OnClick()
 assert(start.text == "Iniciar" and not addon.session.running() and ticker.cancelled)
@@ -293,8 +299,35 @@ local stillMeasured = at(39, TuFarmeoForeverDB.sessions)
 assert(stillMeasured[1].spot == hard and stillMeasured[1].pace == row39[1].pace and not stillMeasured[1].sessions)
 assert(at(38, TuFarmeoForeverDB.sessions)[1].sessions == nil)
 SlashCmdList.TUFARMEOFOREVER("top")
-assert(firstRow.title:GetText() == easy.id and firstRow.combat:GetText():find("Tu dato", 1, true))
-assert(firstRow.amount:GetText():find("12.00 oro/h", 1, true))
+assert(firstRow.title:GetText() == easy.id and firstRow.combat:GetText():find("Tu historial", 1, true))
+assert(firstRow.amount:GetText():find("12,00 oro/h", 1, true))
+-- Evidence tabs reuse the current query and ranked results, with counts for both views.
+local function evidenceTab(caption)
+    for _, f in ipairs(top.children) do
+        if f.kind=="Button" and type(f:GetText())=="string" and f:GetText():find(caption .. " · ",1,true) then return f end
+    end
+    error("Missing tab " .. caption)
+end
+local personalTab, estimateTab, allTab = evidenceTab("Mi historial"), evidenceTab("Estimaciones"), evidenceTab("Todas")
+local box = assert(TuFarmeoForeverTopSearch)
+local savedEstimate = addon.market.estimate
+addon.market.estimate = function() error("Changing tabs must not query the market again") end
+personalTab.scripts.OnClick(personalTab)
+assert(personalTab:GetText()=="• Mi historial · 1" and firstRow.entry.personal)
+for _, f in ipairs(top.children) do
+    if f.entry then assert(f.entry.personal) end
+end
+box:SetText("dificil"); box.scripts.OnTextChanged(box)
+assert(not firstRow.entry and personalTab:GetText()=="• Mi historial · 0")
+estimateTab.scripts.OnClick(estimateTab)
+assert(box:GetText()=="dificil" and estimateTab:GetText()=="• Estimaciones · 1")
+assert(firstRow.entry.spot.id==hard.id and not firstRow.entry.personal)
+box:SetText(""); box.scripts.OnTextChanged(box)
+assert(firstRow.entry.spot.id~=easy.id, "personal performance must not appear in Estimaciones")
+allTab.scripts.OnClick(allTab)
+assert(firstRow.entry.spot.id==easy.id and firstRow.entry.personal)
+addon.market.estimate = savedEstimate
+
 local split = route("Sectores", 30)
 local splitLevels = {[split.id] = {areas = {{min = 30, max = 32}, {min = 34, max = 37}}}}
 local splitRows, splitCount = rank({split}, splitLevels, 38, 24, "HUNTER",
@@ -312,6 +345,10 @@ for _, frame in ipairs(frames) do
         frame.scripts.OnEvent(frame, "CHAT_MSG_MONEY", "Obtienes 1 oro", "", "", "", "", "", 0, 0, "", 0, 2)
     end
 end
+balance = balance + 10000
+for _, frame in ipairs(frames) do
+    if frame.events.PLAYER_MONEY then frame.scripts.OnEvent(frame, "PLAYER_MONEY") end
+end
 after[#after]()
 local toast
 for _, frame in ipairs(hud.children) do
@@ -319,7 +356,7 @@ for _, frame in ipairs(hud.children) do
 end
 assert(toast and toast:IsShown() and motion)
 for _ = 1, 12 do motion.tick() end
-assert(child(hud, "FontString", "1 |TInterface\\MoneyFrame\\UI-GoldIcon:16:16|t  00 |TInterface\\MoneyFrame\\UI-SilverIcon:16:16|t"))
+assert(child(hud, "FontString", "1 |TInterface\\MoneyFrame\\UI-GoldIcon:13:13|t"))
 after[#after]()
 assert(not toast:IsShown())
 start.scripts.OnClick()
@@ -353,13 +390,13 @@ local function containsText(parent, needle)
         if type(value) == "string" and value:find(needle, 1, true) then return element end
     end
 end
-assert(containsText(journal, "Monedas recogidas") and containsText(journal, "1 o 00 p 00 c"))
-assert(containsText(journal, "Valor de vendedor") and containsText(journal, "1 o 02 p 00 c"))
-assert(containsText(journal, "AH potencial (neta)") and containsText(journal, "2 o 34 p 56 c"))
+assert(containsText(journal, "Monedas") and containsText(journal, "1|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  0|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t"))
+assert(containsText(journal, "Vendedor") and containsText(journal, "1|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  2|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t"))
+assert(containsText(journal, "Subasta neta") and containsText(journal, "2|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  34|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  56|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:1:0|t"))
 local detail = assert(containsText(journal, "3 × Tela del águila"))
 local display = detail:GetText()
-local first = assert(display:find("3 × Tela del águila · 2 o 34 p 56 c (subasta neta estimada)", 1, true))
-local second = assert(display:find("2 × Tela del oso · 1 o 02 p 00 c (vendedor)", 1, true))
+local first = assert(display:find("3 × Tela del águila · 2|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  34|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  56|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:1:0|t  |cff83e2cdSubasta neta|r", 1, true))
+local second = assert(display:find("2 × Tela del oso · 1|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  2|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  |cffb8cce2Vendedor|r", 1, true))
 assert(first < second and display:find("Objeto #456 · sin valorar", 1, true))
 assert(display:find("Y 1 tipo más", 1, true) and not display:find("#999", 1, true))
 price = 97500
@@ -368,7 +405,7 @@ SlashCmdList.TUFARMEOFOREVER("historial")
 assert(detail:GetText() == display and latest.loot.variantA.totalCopper == 23456)
 for _, row in ipairs(journal.children) do
     if type(row.record) == "table" and row.record.entry == older then
-        assert(containsText(row, "10:10") and containsText(row, "2 muertes"))
+        assert(containsText(row, "10:10") and containsText(row, "Muertes 2"))
         row.scripts.OnClick(row)
     end
 end

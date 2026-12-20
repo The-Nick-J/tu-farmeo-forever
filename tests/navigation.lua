@@ -219,7 +219,7 @@ tick()
 assert(targetMap == 30)
 map.mapID = targetMap
 tick(); tick()
-assert(banner("Farmeo sin marca · Sin contorno"):IsVisible() and #visibleMarkers() == 0)
+assert(banner("Solo zona · sin punto confirmado"):IsVisible() and #visibleMarkers() == 0)
 closeTo(map.pan[1], 1)
 closeTo(map.pan[2], .5)
 closeTo(map.pan[3], .5)
@@ -296,10 +296,10 @@ tick()
 assert(worldCalls == 2 and mapChanges == changes)
 closeTo(worldTarget[1], .675)
 closeTo(worldTarget[2], .675)
-assert(not banner("Farmeo sin marca · Sin contorno"):IsVisible())
+assert(not banner("Solo zona · sin punto confirmado"):IsVisible())
 map.mapID, view.scale, view.scrollX, view.scrollY = 30, 1, .5, .5
 tick()
-assert(banner("Farmeo sin marca · Sin contorno"):IsVisible() and #visibleMarkers() == 0)
+assert(banner("Solo zona · sin punto confirmado"):IsVisible() and #visibleMarkers() == 0)
 
 -- An unsupported stitched target falls back to the requested base zone.
 rects[20] = nil
@@ -365,12 +365,12 @@ end
 SlashCmdList.TUFARMEOFOREVER("materiales pano de seda")
 local materialsPanel = assert(TuFarmeoForeverMaterials)
 assert(materialsPanel:IsShown() and findLabel(materialsPanel, "escaneo de hoy"))
-assert(findLabel(materialsPanel, "0 o 12 p 34 c"))
+assert(findLabel(materialsPanel, addon.money(1234, 12, false)))
 assert(findLabel(materialsPanel, "~49.0 u/h") and findLabel(materialsPanel, "40 % obs."))
 unitPrice = 3000
 addon.market.invalidate()
 materialsPanel.scripts.OnUpdate(materialsPanel,.6)
-assert(findLabel(materialsPanel, "0 o 30 p 00 c") and findLabel(materialsPanel, "~13.96 oro/h"))
+assert(findLabel(materialsPanel, addon.money(3000, 12, false)) and findLabel(materialsPanel, "~13.96 oro/h"))
 local matCard
 for _, row in ipairs(materialsPanel.children) do
     if type(row.route)=="table" and row.route.spot.id=="Sin contorno" then matCard=row end
@@ -533,7 +533,39 @@ SlashCmdList.TUFARMEOFOREVER("historial")
 local historyPanel = assert(TuFarmeoForeverJournal)
 local historyMap = assert(child(historyPanel, "Button", "Ver en el mapa"))
 assert(historyPanel:IsVisible() and historyMap:IsVisible())
-closeTo(historyPanel.scale, (360 - 16) / 602)
+closeTo(historyPanel.scale, (360 - 16) / 636)
+-- Only this character's stored runs are paginated, with stable ties and an intact receipt.
+local runs = TuFarmeoForeverDB.sessions["Otra ruta"]
+for i = 1, 10 do
+    runs[#runs+1] = {character="test-character", capture="loot", capturedAt=i, seconds=360,
+        coinsCopper=i, vendorCopper=0, auctionNetCopper=0}
+end
+runs[#runs+1] = {character="other-character", capture="loot", capturedAt=1000, seconds=360}
+runs[#runs+1] = {character="test-character", capture="loot", capturedAt=1, seconds=360,
+    coinsCopper=77, vendorCopper=0, auctionNetCopper=0}
+SlashCmdList.TUFARMEOFOREVER("historial")
+local function pageIs(label) assert(child(historyPanel,"FontString",label)) end
+local prev = assert(child(historyPanel,"Button","Anterior"))
+local nextPage = assert(child(historyPanel,"Button","Siguiente"))
+local filter = assert(child(historyPanel,"Button","Solo esta ruta"))
+pageIs("1–8 de 13 sesiones")
+assert(not prev:IsEnabled() and nextPage:IsEnabled())
+click(nextPage)
+pageIs("9–13 de 13 sesiones")
+assert(prev:IsEnabled() and not nextPage:IsEnabled())
+local oldRow
+for _, row in ipairs(historyPanel.children) do
+    if row.record and row.record.entry.coinsCopper==77 then oldRow=row end
+end
+click(assert(oldRow))
+click(filter)
+pageIs("9–12 de 12 sesiones")
+assert(filter:GetText()=="Ver todas las rutas")
+click(filter)
+pageIs("9–13 de 13 sesiones")
+click(prev)
+pageIs("1–8 de 13 sesiones")
+assert(#runs==13 and addon.session.live()==activeTotals)
 local missingRouteRow
 for _, row in ipairs(historyPanel.children) do
     if row.record and row.record.spotID == "Eliminada" then missingRouteRow = row end
@@ -557,7 +589,7 @@ UIParent:SetSize(430,360)
 SlashCmdList.TUFARMEOFOREVER("top FRIA zona 20")
 local top = assert(TuFarmeoForeverTop)
 assert(top:IsShown())
-closeTo(top.scale,(360-16)/583)
+closeTo(top.scale,(360-16)/614)
 local searchBox = assert(TuFarmeoForeverTopSearch)
 local function oneTopRow(id, area)
     local match
@@ -620,7 +652,7 @@ SlashCmdList.TUFARMEOFOREVER("top paño de seda")
 local materialCard = assert(TuFarmeoForeverTopMaterial)
 local goToMaterial = assert(child(materialCard, "Button", "Abrir en Materiales"))
 assert(materialCard:IsVisible() and goToMaterial:IsVisible())
-closeTo(top.scale,(386-16)/645)
+closeTo(top.scale,(386-16)/676)
 local lvl = assert(child(top, "EditBox"))
 lvl:SetText("1"); lvl.scripts.OnEnterPressed(lvl)
 click(assert(child(top, "Button", "Solo con oro/h: No")))
@@ -649,7 +681,7 @@ for _, query in ipairs({"paño", "zona 20", "999999","!"}) do
     searchBox:SetText(query)
     assert(not goToMaterial:IsVisible(),query)
 end
-closeTo(top.scale,(386-16)/583)
+closeTo(top.scale,(386-16)/614)
 searchBox:SetText("4306")
 assert(materialCard:IsVisible())
 SlashCmdList.TUFARMEOFOREVER("materiales 4306")

@@ -245,9 +245,10 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
 end
 
 -- Filter the already ranked results without recalculating AH data while typing.
-function navigation.filterTop(entries, query, ratedOnly)
+function navigation.filterTop(entries, query, ratedOnly, evidence)
     local normalize = addon.catalog.normalize
     local words, filtered, rated = {}, {}, 0
+    local counts = {all = 0, personal = 0, estimate = 0}
     for word in normalize(query):gmatch("%S+") do words[#words+1] = word end
     for _, entry in ipairs(entries) do
         local match = entry.total ~= nil or not ratedOnly
@@ -261,11 +262,16 @@ function navigation.filterTop(entries, query, ratedOnly)
             end
         end
         if match then
-            filtered[#filtered+1] = entry
-            if entry.total ~= nil then rated = rated + 1 end
+            local kind = entry.total ~= nil and (entry.personal and "personal" or "estimate")
+            counts.all = counts.all + 1
+            if kind then counts[kind] = counts[kind] + 1 end
+            if not evidence or evidence == "all" or kind == evidence then
+                filtered[#filtered+1] = entry
+                if kind then rated = rated + 1 end
+            end
         end
     end
-    return filtered, rated, #words > 0
+    return filtered, rated, #words > 0, counts
 end
 
 -- Journal values are snapshots, not live Auctionator quotes.
@@ -319,7 +325,7 @@ end
 function navigation.setup(spots, ui, actions)
     local panel, label, button, guard = ui.panel, ui.label, ui.button, ui.guard
     local top, menu, minimapButton, help, journal, renderJournal
-    local topWidth, topHeight, bridgeSpace = 554, 583, 62
+    local topWidth, topHeight, bridgeSpace = 554, 614, 62
     local showTop, setTopQuery, refreshTop
     local topExpanded, resumeTop
     local function fitTop()
@@ -345,7 +351,7 @@ function navigation.setup(spots, ui, actions)
 
         badge(top, "top", "INV_Misc_Coin_01", 18, 14, 36)
         label(top, "GameFontNormalLarge", 64, -13, 430):SetText(L("Top farmeos"))
-        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText(L("Combate en solitario   ·   Clic para ver mapa   ·   Clic derecho para HUD"))
+        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText(L("Compara rutas en solitario y elige qué farmear"))
         accent(top, 18, 56, 518, 1, .21, .27, .35)
         local close = CreateFrame("Button", nil, top, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT", -4, -4)
@@ -367,14 +373,14 @@ function navigation.setup(spots, ui, actions)
         local placeholder = label(top, "GameFontHighlightSmall", 30, -70, 375)
         placeholder:SetText(L("Buscar por zona, enemigo o botín"))
         placeholder:SetTextColor(.62,.69,.80)
-        local source = label(top, "GameFontHighlightSmall", 18, -136, 518)
+        local source = label(top, "GameFontHighlightSmall", 18, -167, 518)
         source:SetTextColor(.72,.76,.83)
-        local footer = label(top, "GameFontHighlightSmall", 122, -551, 310)
+        local footer = label(top, "GameFontHighlightSmall", 122, -582, 310)
         footer:SetJustifyH("CENTER")
 
         local materialCard = CreateFrame("Frame", "TuFarmeoForeverTopMaterial", top)
         materialCard:SetSize(518,54)
-        materialCard:SetPoint("TOPLEFT",18,-157)
+        materialCard:SetPoint("TOPLEFT",18,-188)
         local plate = materialCard:CreateTexture(nil,"BACKGROUND")
         plate:SetAllPoints()
         plate:SetColorTexture(.095,.17,.21,1)
@@ -401,8 +407,12 @@ function navigation.setup(spots, ui, actions)
         local rows, allResults, results = {}, {}, {}
         local level, page, followPlayer, includeProfessions, ratedOnly = playerLevel(), 1, true, false, false
         local ranked, marketRevision, sessionRevision
+        local evidence, evidenceTabs = "all", {}
+        local tabDefinitions = {
+            {"all", L("Todas"), 18}, {"personal", L("Mi historial"), 194}, {"estimate", L("Estimaciones"), 370},
+        }
         local prev, nextPage
-        local empty = label(top, "GameFontHighlight", 24, -204, 506)
+        local empty = label(top, "GameFontHighlight", 24, -235, 506)
         empty:SetJustifyH("CENTER")
         empty:SetMaxLines(3)
         local function render()
@@ -481,7 +491,7 @@ function navigation.setup(spots, ui, actions)
         end)
         local function refilter()
             local query = searchBox:GetText() or ""
-            local hasTerms
+            local hasTerms, counts
             material = actions.materials and addon.materialsUI.resolveMaterial(query) or nil
             materialCard:SetShown(material ~= nil)
             if material then
@@ -494,24 +504,42 @@ function navigation.setup(spots, ui, actions)
                 local shift = expanded and bridgeSpace or 0
                 top:SetSize(topWidth,topHeight+shift)
                 footer:ClearAllPoints()
-                footer:SetPoint("TOPLEFT",122,-551-shift)
+                footer:SetPoint("TOPLEFT",122,-582-shift)
                 empty:ClearAllPoints()
-                empty:SetPoint("TOPLEFT",24,-204-shift)
+                empty:SetPoint("TOPLEFT",24,-235-shift)
                 for i,row in ipairs(rows) do
                     row:ClearAllPoints()
-                    row:SetPoint("TOPLEFT",18,-158-(i-1)*63-shift)
+                    row:SetPoint("TOPLEFT",18,-189-(i-1)*63-shift)
                 end
                 fitTop()
             end
-            results, ranked, hasTerms = navigation.filterTop(allResults, query, ratedOnly)
+            results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence)
+            for _, tab in ipairs(tabDefinitions) do
+                local key, caption = tab[1], tab[2]
+                local widget = evidenceTabs[key]
+                widget:SetText(("%s%s · %d"):format(evidence == key and "• " or "", caption, counts[key]))
+                if evidence == key then widget:LockHighlight() else widget:UnlockHighlight() end
+            end
             placeholder:SetShown(query == "")
             clearSearch:SetEnabled(query ~= "")
             empty:SetText(material and (L("No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales."))
+                or evidence == "personal" and (hasTerms
+                    and L("No hay sesiones tuyas para esta búsqueda.\nPrueba otra zona o cambia a Todas.")
+                    or L("Todavía no hay sesiones tuyas elegibles.\nPrueba Estimaciones para elegir una ruta y medirla."))
+                or evidence == "estimate" and L("No hay estimaciones con estos filtros.\nCambia a Todas para ver las demás rutas.")
                 or hasTerms and L("No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro.")
                 or ratedOnly and L("No hay rutas con oro/h.\nDesactiva el filtro para ver las demás.")
                 or L("No hay farmeos en solitario con estos requisitos.\nPrueba otro nivel o incluye profesiones."))
             empty:SetShown(#results == 0)
             render()
+        end
+        for _, tab in ipairs(tabDefinitions) do
+            local key, caption, x = tab[1], tab[2], tab[3]
+            evidenceTabs[key] = headerButton(caption, 166, x, 128, function()
+                if evidence == key then return end
+                evidence, page = key, 1
+                refilter()
+            end)
         end
         local function refresh()
             local itemLevel
@@ -580,7 +608,7 @@ function navigation.setup(spots, ui, actions)
             local row = CreateFrame("Button", nil, top)
             row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             row:SetSize(518, 58)
-            row:SetPoint("TOPLEFT", 18, -158 - (i - 1) * 63)
+            row:SetPoint("TOPLEFT", 18, -189 - (i - 1) * 63)
             local background = row:CreateTexture(nil, "BACKGROUND")
             background:SetAllPoints()
             background:SetColorTexture(.078, .105, .15, i % 2 == 0 and .95 or .75)
@@ -708,12 +736,14 @@ function navigation.setup(spots, ui, actions)
         help:Show()
     end
 
-    local preferredResult
+    local preferredResult, journalPage, filterRoute
+    local journalHeight, pageSize = 636, 8
     local function showJournal(result)
         preferredResult = type(result)=="table" and result.entry and result or nil
+        journalPage, filterRoute = 1, nil
         if menu then menu:Hide() end
         if not journal then
-            journal = panel(UIParent, 550, 602, "TuFarmeoForeverJournal")
+            journal = panel(UIParent, 550, journalHeight, "TuFarmeoForeverJournal")
             journal:SetBackdropColor(.045, .055, .073, .98)
             journal:SetBackdropBorderColor(.29, .34, .43)
             journal:SetPoint("CENTER"); journal:SetFrameStrata("DIALOG"); journal:EnableMouse(true)
@@ -726,37 +756,53 @@ function navigation.setup(spots, ui, actions)
             local close = CreateFrame("Button", nil, journal, "UIPanelCloseButton")
             close:SetPoint("TOPRIGHT", -4, -4)
             local bg = journal:CreateTexture(nil,"BACKGROUND",nil,1)
-            bg:SetPoint("TOPLEFT",12,-306)
+            bg:SetPoint("TOPLEFT",12,-340)
             bg:SetSize(526,244)
             bg:SetColorTexture(.078,.105,.15,1)
-            accent(journal, 12, 306, 3, 244, .4, .82, .72)
-            local detailTitle = label(journal, "GameFontNormalLarge", 24, -316, 330)
+            accent(journal, 12, 340, 3, 244, .4, .82, .72)
+            local detailTitle = label(journal, "GameFontNormalLarge", 24, -350, 330)
             detailTitle:SetMaxLines(1)
-            local receipt = label(journal, "GameFontNormal", 356, -318, 166)
+            local receipt = label(journal, "GameFontNormal", 356, -352, 166)
             receipt:SetJustifyH("RIGHT")
             receipt:SetMaxLines(1)
             local amounts = {}
             local metricIcons = {"coin", "vendor", "auction"}
             for i, caption in ipairs({L("Monedas"), L("Vendedor"), L("Subasta neta")}) do
                 local x = 24 + (i - 1) * 168
-                badge(journal, metricIcons[i], "INV_Misc_Coin_01", x, 342, 15)
-                local heading = label(journal, "GameFontHighlightSmall", x + 20, -344, 138)
+                badge(journal, metricIcons[i], "INV_Misc_Coin_01", x, 376, 15)
+                local heading = label(journal, "GameFontHighlightSmall", x + 20, -378, 138)
                 heading:SetTextColor(.72, .77, .85)
                 heading:SetText(caption)
-                local value = label(journal, "GameFontHighlight", x, -362, 158)
+                local value = label(journal, "GameFontHighlight", x, -396, 158)
                 value:SetMaxLines(1)
                 amounts[i] = value
             end
-            local timing = label(journal, "GameFontHighlightSmall", 24, -389, 500)
+            local timing = label(journal, "GameFontHighlightSmall", 24, -423, 500)
             timing:SetMaxLines(1)
-            local goal = label(journal, "GameFontNormal", 24, -409, 500)
+            local goal = label(journal, "GameFontNormal", 24, -443, 500)
             goal:SetMaxLines(1)
-            local detail = label(journal, "GameFontHighlightSmall", 24, -436, 500)
+            local detail = label(journal, "GameFontHighlightSmall", 24, -470, 500)
             detail:SetMaxLines(5)
             detail:SetSpacing(3)
-            local calibration = label(journal, "GameFontHighlightSmall", 24, -528, 500)
+            local calibration = label(journal, "GameFontHighlightSmall", 24, -562, 500)
             calibration:SetMaxLines(1)
             local selectedRow, selectedSpot, selectedMaterial
+            local pageLabel = label(journal, "GameFontHighlightSmall", 16, -314, 186)
+            pageLabel:SetMaxLines(1)
+            local previousPage = button(journal, L("Anterior"), 70, 206, journalHeight-332, function()
+                if journalPage > 1 then journalPage = journalPage - 1; renderJournal() end
+            end)
+            local lastPage = 1
+            local nextPage = button(journal, L("Siguiente"), 76, 282, journalHeight-332, function()
+                if journalPage < lastPage then journalPage = journalPage + 1; renderJournal() end
+            end)
+            local filterButton = button(journal, L("Solo esta ruta"), 170, 364, journalHeight-332, function()
+                if not selectedRow then return end
+                preferredResult = selectedRow.record
+                filterRoute = not filterRoute and preferredResult.spotID or nil
+                journalPage = 1
+                renderJournal()
+            end)
             local backButton = button(journal,L("Volver a Materiales"),164,158,16,function()
                 if selectedMaterial and selectedRow and actions.materials then
                     journal:Hide()
@@ -774,6 +820,7 @@ function navigation.setup(spots, ui, actions)
                 selectedRow = row and row.record and row or nil
                 if selectedRow then selectedRow:LockHighlight() end
                 local record = row and row.record
+                filterButton:SetEnabled(record ~= nil)
                 selectedSpot = row and row.spot
                 local materialID = record and record.entry.materialID
                 selectedMaterial = materialID and addon.materials.name(materialID) and materialID or nil
@@ -832,7 +879,7 @@ function navigation.setup(spots, ui, actions)
                 detail:SetText(table.concat(lines, "\n"))
             end
             local rows = {}
-            for i = 1, 8 do
+            for i = 1, pageSize do
                 local row = CreateFrame("Button", nil, journal)
                 row:SetSize(518, 32)
                 row:SetPoint("TOPLEFT", 16, -47 - (i - 1) * 32)
@@ -854,18 +901,30 @@ function navigation.setup(spots, ui, actions)
                 rows[i] = row
             end
             renderJournal = guard(L("Historial"), function()
-                local history = actions.history and actions.history() or {}
-                local selectedIndex=1
-                if preferredResult then
-                    local found
-                    for i, record in ipairs(history) do
-                        if record.entry == preferredResult.entry then found=i; break end
+                local history, selectedAbsolute = {}, nil
+                for _, record in ipairs(actions.history and actions.history() or {}) do
+                    if not filterRoute or record.spotID == filterRoute then
+                        history[#history + 1] = record
+                        if preferredResult and record.entry == preferredResult.entry then selectedAbsolute = #history end
                     end
-                    if found then selectedIndex=found else table.insert(history,1,preferredResult) end
-                    preferredResult=nil
                 end
+                if preferredResult and not selectedAbsolute and not filterRoute then
+                    table.insert(history, 1, preferredResult)
+                    selectedAbsolute = 1
+                end
+                preferredResult = nil
+                lastPage = math.max(1, math.ceil(#history / pageSize))
+                if selectedAbsolute then journalPage = math.ceil(selectedAbsolute / pageSize) end
+                journalPage = math.min(journalPage, lastPage)
+                local offset = (journalPage - 1) * pageSize
+                local selectedIndex = selectedAbsolute and selectedAbsolute - offset or 1
+                pageLabel:SetText(L("%d–%d de %d sesiones"):format(
+                    #history > 0 and offset + 1 or 0, math.min(offset + pageSize, #history), #history))
+                previousPage:SetEnabled(journalPage > 1)
+                nextPage:SetEnabled(journalPage < lastPage)
+                filterButton:SetText(filterRoute and L("Ver todas las rutas") or L("Solo esta ruta"))
                 for i, row in ipairs(rows) do
-                    local record = history[i]
+                    local record = history[offset + i]
                     row.record, row.spot = record, nil
                     if record then
                         local entry = record.entry
@@ -897,7 +956,7 @@ function navigation.setup(spots, ui, actions)
         end
         if top then top:Hide() end
         -- Fit the whole receipt when opened in a smaller game window.
-        local scale = math.min(1, (UIParent:GetWidth() - 16) / 550, (UIParent:GetHeight() - 16) / 602)
+        local scale = math.min(1, (UIParent:GetWidth() - 16) / 550, (UIParent:GetHeight() - 16) / journalHeight)
         if scale > 0 then journal:SetScale(scale) end
         if journal:IsShown() then renderJournal() else journal:Show() end
     end

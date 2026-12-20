@@ -68,7 +68,7 @@ end
 local function professionStatus(requirement, available)
     local skills = available or professionRanks()
     if not skills then return end
-    local text = tostring(requirement or ""):lower()
+    local text = tostring(requirement or ""):gsub("[A-Z]", string.lower)
     local function known(id, minimum)
         local rank = skills[id]
         if rank == nil then if skills.complete then return false end; return nil end
@@ -166,7 +166,7 @@ local function button(parent, title, width, x, y, callback)
     return b
 end
 
-local hudHeight, hudWidth = 260, 404
+local hudHeight, hudWidth, compactHeight = 321, 404, 205
 local function hudButton(parent, title, width, x, y, primary, callback)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(width, 26)
@@ -191,7 +191,7 @@ local function hudButton(parent, title, width, x, y, primary, callback)
 end
 
 local hud, title, zoneLabel, details, timeValue, moneyValue, status, startButton, detailsButton
-local paceValue, goalLine, goalTrack, goalFill, pauseButton
+local paceValue, lootValue, goalLine, goalTrack, goalFill, pauseButton
 local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout, goalButton, goalPopup
 local showSearch, openSpotMap
 local detailsOpen, hudTicker = false, nil
@@ -206,7 +206,7 @@ end
 local reward, rewardCaption, rewardValue, rewardCoin, rewardGlow, motion
 local rewardParticles = {}
 local rewardPillars = {}
-local displayedCopper, rewardSerial = nil, 0
+local displayedCopper, displayedLoot, rewardSerial = false, false, 0
 local nextRewardSoundAt = 0
 local function coinText(copper, size, compact)
     local format = "%d |TInterface\\MoneyFrame\\UI-%sIcon:%d:%d|t"
@@ -222,10 +222,15 @@ local function coinText(copper, size, compact)
     return table.concat(parts, "  ")
 end
 
-local function displayCoins(copper)
-    if copper == displayedCopper then return end
-    displayedCopper = copper
-    setTextIfChanged(moneyValue, coinText(copper, 13, true))
+local function displayEarnings(coins, loot)
+    if coins ~= displayedCopper then
+        displayedCopper = coins
+        setTextIfChanged(moneyValue, coins and coinText(coins, 13, true) or "—")
+    end
+    if loot ~= displayedLoot then
+        displayedLoot = loot
+        setTextIfChanged(lootValue, loot and coinText(loot, 13, true) or "—")
+    end
 end
 
 local function playRewardSound(highlighted, force)
@@ -326,8 +331,9 @@ local function showReward(value, coins, streak, special, coinsSpecial)
             particle.texture:Show()
         end
     end
-    local target = (total.coins or 0) + (total.vendor or 0) + (total.auction or 0)
-    local from = math.min(displayedCopper or 0, target)
+    local target = total.coins or 0
+    local potential = (total.vendor or 0) + (total.auction or 0)
+    local from, fromLoot = math.min(displayedCopper or 0, target), math.min(displayedLoot or 0, potential)
     local step = 0
     local steps = highlighted and 30 or 12
     motion = C_Timer.NewTicker(.05, guard(L("Animación de botín"), function()
@@ -348,7 +354,8 @@ local function showReward(value, coins, streak, special, coinsSpecial)
                 pillar:SetHeight(28 + ((index * 13) % 28) + 18 * pulse)
             end
         end
-        displayCoins(math.floor(from + (target - from) * fraction + .5))
+        displayEarnings(math.floor(from + (target - from) * fraction + .5),
+            math.floor(fromLoot + (potential - fromLoot) * fraction + .5))
         if highlighted then
             for _, particle in ipairs(rewardParticles) do
                 particle.age = particle.age + .05
@@ -410,7 +417,8 @@ local function refreshTimer(force)
             elapsed, saved = result.seconds, true
             total = { coins=result.coins or 0, vendor=result.vendor or 0, auction=result.auction or 0,
                 missing=result.missing, quantity=entry.lootQuantity or 0,
-                available=entry.captureAvailable, skipped=result.skipped, best=entry.bestRewardCopper }
+                available=entry.captureAvailable, skipped=result.skipped, best=entry.bestRewardCopper,
+                leaders=detailsOpen and session.lootLeaders(entry.loot) }
         end
     end
     local seconds = math.floor(elapsed or 0)
@@ -422,7 +430,7 @@ local function refreshTimer(force)
     local lootPotentialCopper = total and ((total.vendor or 0) + (total.auction or 0)) or 0
     local copper = coinsCopper + lootPotentialCopper
     setTextIfChanged(timeValue, ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60))
-    if not motion then displayCoins(copper) end
+    if not motion then displayEarnings(total and coinsCopper or nil, total and lootPotentialCopper or nil) end
     local hourly = total and seconds >= 60 and copper * .36 / elapsed
     setTextIfChanged(paceValue, hourly and ("%.2f"):format(hourly) or "—")
     if not total or saved then pauseButton:Disable() else pauseButton:Enable() end
@@ -435,8 +443,6 @@ local function refreshTimer(force)
             or (total and L("En curso") or L("Lista para iniciar")))
     if partial then
         state = state .. L(" · Registro parcial")
-    elseif total and total.quantity > 0 and lootPotentialCopper > 0 then
-        state = state .. L(" · Botín ~") .. coinText(lootPotentialCopper, 10, true) .. L(" si lo vendes")
     end
     if saved and total.best then
         state = L("Guardada · Mejor recompensa potencial ") .. coinText(total.best, 12, true) .. (partial and L(" · Parcial") or "")
@@ -461,9 +467,10 @@ local function refreshTimer(force)
         goalText = L("Meta · %d / %d %s"):format(count, db.goalItemCount or 0, addon.materials.name(db.goalItemID) or lootNames.name(db.goalItemID) or db.goalItemName or "")
         if (db.goalItemCount or 0) > 0 then progress = count / db.goalItemCount end
     end
-    setTextIfChanged(goalLine, goalText or (saved and L("Revisa el botín en Historial.") or
-        total and (hourly and L("Detalles separa monedas, vendedor y subasta.") or L("El oro/h estimado aparece al minuto."))
-        or L("Busca una ruta o inicia el registro.")))
+    setTextIfChanged(goalLine, goalText or (saved and (db.hudCompact and L("Amplía para revisar el botín en Historial.") or L("Revisa el botín en Historial.")) or
+        total and (hourly and (db.hudCompact and L("Oro/h incluye botín aún sin vender.")
+            or L("Detalles muestra el ritmo por fuente y tu mejor botín.")) or L("El oro/h estimado aparece al minuto."))
+        or (db.hudCompact and L("Inicia el registro o amplía para elegir una ruta.") or L("Busca una ruta o inicia el registro."))))
     goalTrack:SetShown(progress ~= nil)
     goalFill:SetShown(progress ~= nil and progress > 0)
     if progress and progress > 0 then goalFill:SetWidth(372 * math.min(1, progress)) end
@@ -472,18 +479,48 @@ local function refreshTimer(force)
     setTextIfChanged(status, state)
 
     if detailsOpen then
-        local text = ("%s\n%s\n\n%s"):format(addon.enemyNames.targetText(spot), spot.loot, personalSummary)
+        local context = L("|cff9eb2c8RUTA E HISTORIAL|r\n%s\n%s\n%s"):format(
+            addon.enemyNames.targetText(spot), spot.loot, personalSummary or "")
+        local text = context
         if total then
-            local hourly = elapsed >= 1 and (copper * .36 / elapsed) or 0
-            text = text .. L("\n\nMonedas recogidas %.4f · Vendedor %.4f · AH neta potencial %.4f\n%.2f oro/h potencial · %d objetos · %d sin valor"):format(
-                total.coins / 10000, total.vendor / 10000, total.auction / 10000, hourly, total.quantity, total.missing)
+            local heading = saved and L("DESGLOSE GUARDADO") or L("DESGLOSE DE ESTA SESIÓN")
+            local function sourceLine(name, amount)
+                local pace = hourly and L("  ·  %.2f oro/h"):format(amount * .36 / elapsed) or ""
+                return ("%s: %s%s"):format(name, coinText(amount, 11, true), pace)
+            end
+            local rateNote = not hourly and L("Oro/h disponible al minuto")
+                or (seconds < 300 and L("%.2f oro/h potencial · ritmo preliminar"):format(hourly)
+                    or L("%.2f oro/h potencial"):format(hourly))
+            local lines = {
+                "|cffffd489" .. heading .. "|r",
+                sourceLine(L("Monedas recogidas"), coinsCopper),
+                sourceLine("Vendedor", total.vendor or 0),
+                sourceLine(L("Subasta neta (estimada)"), total.auction or 0),
+                rateNote,
+                L("%d objetos · %d sin valor"):format(total.quantity, total.missing),
+            }
+            if total.leaders and #total.leaders > 0 then
+                lines[#lines + 1] = L("\n|cff9eb2c8BOTÍN DE MAYOR VALOR ESTIMADO|r")
+                for _, row in ipairs(total.leaders) do
+                    local item = row.item
+                    local name = type(item.link) == "string" and item.link:match("|h%[(.-)%]|h")
+                    local source = item.source == "Auctionator" and "AH" or L("vendedor")
+                    lines[#lines + 1] = ("%s ×%d · %s · %s"):format(
+                        lootNames.name(item.itemID) or name or (L("Objeto ") .. item.itemID), item.quantity,
+                        coinText(item.totalCopper, 11, true), source)
+                end
+            elseif total.quantity == 0 then
+                lines[#lines + 1] = L("Aún no hay botín registrado.")
+            end
+            text = table.concat(lines, "\n") .. "\n\n" .. context
         end
         if setTextIfChanged(details, text) or force then
             local height = hudHeight + details:GetStringHeight() + 8
             if hud:GetHeight() ~= height then hud:SetHeight(height) end
         end
-    elseif force and hud:GetHeight() ~= hudHeight then
-        hud:SetHeight(hudHeight)
+    elseif force then
+        local height = db.hudCompact and compactHeight or hudHeight
+        if hud:GetHeight() ~= height then hud:SetHeight(height) end
     end
 end
 
@@ -661,30 +698,35 @@ local function buildHUD()
     zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 66, -46, 314)
     zoneLabel:SetMaxLines(1)
     zoneLabel:SetTextColor(.68, .72, .80)
-    local function card(x, caption, width, icon)
-        plate(x, 70, width, 58, .041, .106, .14)
-        plate(x, 70, width, 2, .09, .38, .37)
-        addon.icon(hud, icon, x + 8, 78, 14)
-        local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 26, -80, width - 28)
+    local cards = {}
+    local function card(x, y, caption, width, icon)
+        local bg = plate(x, y, width, 58, .041, .106, .14)
+        local line = plate(x, y, width, 2, .09, .38, .37)
+        local image = addon.icon(hud, icon, x + 8, y + 8, 14)
+        local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 26, -y - 10, width - 28)
         captionLabel:SetText(caption)
         captionLabel:SetTextColor(.65, .72, .82)
-        return makeLabel(hud, "GameFontHighlightLarge", x + 8, -99, width - 14)
+        local value = makeLabel(hud, "GameFontHighlightLarge", x + 8, -y - 29, width - 14)
+        cards[#cards + 1] = {x=x, y=y, width=width, bg=bg, line=line, image=image, label=captionLabel, value=value}
+        return value
     end
-    timeValue = card(16, L("TIEMPO"), 92, "clock")
-    moneyValue = card(114, L("TOTAL POTENCIAL"), 164, "loot")
-    paceValue = card(284, L("ORO/H EST."), 104, "top")
-    moneyValue:SetMaxLines(1)
+    moneyValue = card(16, 70, L("MONEDAS RECOGIDAS"), 183, "coin")
+    lootValue = card(205, 70, L("BOTÍN SI LO VENDES"), 183, "loot")
+    timeValue = card(16, 133, L("TIEMPO ACTIVO"), 183, "clock")
+    paceValue = card(205, 133, L("ORO/H ESTIMADO"), 183, "top")
+    for _, label in ipairs({moneyValue, lootValue, timeValue, paceValue}) do label:SetMaxLines(1) end
     moneyValue:SetTextColor(1, .83, .50)
+    lootValue:SetTextColor(.72, .82, .95)
     paceValue:SetTextColor(.44, .92, .79)
-    status = makeLabel(hud, "GameFontHighlightSmall", 16, -136, 372)
+    status = makeLabel(hud, "GameFontHighlightSmall", 16, -197, 372)
     status:SetMaxLines(1)
-    goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -156, 372)
+    goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -217, 372)
     goalLine:SetMaxLines(1)
     goalLine:SetTextColor(.68, .72, .80)
-    goalTrack = plate(16, 173, 372, 3, .15, .18, .24)
-    goalFill = plate(16, 173, 1, 3, .91, .67, .31)
+    goalTrack = plate(16, 234, 372, 3, .15, .18, .24)
+    goalFill = plate(16, 234, 1, 3, .91, .67, .31)
     goalFill:SetDrawLayer("ARTWORK")
-    details = makeLabel(hud, "GameFontHighlightSmall", 16, -190, 372)
+    details = makeLabel(hud, "GameFontHighlightSmall", 16, -251, 372)
     details:SetSpacing(3)
     local close = CreateFrame("Button", nil, hud, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -3, -2)
@@ -761,15 +803,17 @@ local function buildHUD()
         detailsOpen = not detailsOpen
         refresh()
     end)
-    hudButton(hud, L("Mapa"), 84, 304, 46, false, function()
+    local mapButton = hudButton(hud, L("Mapa"), 84, 304, 46, false, function()
         local spot = spots[selected]
         local point = selectedMapPoint and selectedMapPoint.spotID == spot.id and selectedMapPoint.point
         openSpotMap(spot, db.selectedArea, point or nil)
     end)
-    hudButton(hud, L("Materiales"), 84, 16, 12, false, function() showMaterials() end)
-    hudButton(hud, L("Buscar"), 65, 106, 12, false, function() showSearch() end)
-    hudButton(hud, "Top", 50, 177, 12, false, function() showTop() end)
-    hudButton(hud, L("Historial"), 80, 233, 12, false, function() showJournal() end)
+    local navigationButtons = {
+        hudButton(hud, L("Materiales"), 84, 16, 12, false, function() showMaterials() end),
+        hudButton(hud, L("Buscar"), 65, 106, 12, false, function() showSearch() end),
+        hudButton(hud, "Top", 50, 177, 12, false, function() showTop() end),
+        hudButton(hud, L("Historial"), 80, 233, 12, false, function() showJournal() end),
+    }
     goalButton = hudButton(hud, L("Meta"), 69, 319, 12, false, function()
         if goalPopup then goalPopup:SetShown(not goalPopup:IsShown()) end
     end)
@@ -846,6 +890,54 @@ local function buildHUD()
     rewardValue = makeLabel(reward, "GameFontHighlightLarge", 78, -47, 305)
     rewardValue:SetJustifyH("CENTER")
     reward:Hide()
+    local modeButton
+    local function applyHUDLayout()
+        local compact = db.hudCompact == true
+        local function place(region, x, y)
+            region:ClearAllPoints()
+            region:SetPoint("TOPLEFT", hud, "TOPLEFT", x, -y)
+        end
+        for _, c in ipairs(cards) do
+            local y = compact and (c.y == 70 and 66 or 102) or c.y
+            c.bg:SetHeight(compact and 33 or 58)
+            place(c.bg, c.x, y)
+            place(c.line, c.x, y)
+            place(c.image, c.x + 8, y + 8)
+            place(c.label, c.x + 26, y + (compact and 4 or 10))
+            place(c.value, c.x + (compact and 26 or 8), y + (compact and 16 or 29))
+            c.value:SetWidth(c.width - (compact and 32 or 14))
+            c.value:SetFontObject(compact and "GameFontHighlightSmall" or "GameFontHighlightLarge")
+        end
+        place(status, 16, compact and 140 or 197)
+        place(goalLine, 16, compact and 155 or 217)
+        place(goalTrack, 16, compact and 168 or 234)
+        place(goalFill, 16, compact and 168 or 234)
+        local function action(widget, x)
+            widget:ClearAllPoints()
+            widget:SetPoint("BOTTOMLEFT", x, compact and 7 or 46)
+        end
+        action(startButton, 16)
+        action(pauseButton, 112)
+        action(mapButton, compact and 208 or 304)
+        action(goalButton, 319)
+        if not compact then
+            goalButton:ClearAllPoints()
+            goalButton:SetPoint("BOTTOMLEFT", 319, 12)
+        end
+        for _, widget in ipairs(navigationButtons) do widget:SetShown(not compact) end
+        for _, widget in ipairs({detailsButton, volumeButton, effectsButton}) do widget:SetShown(not compact) end
+        if compact then detailsOpen = false; volumePopup:Hide() end
+        goalPopup:Hide()
+        modeButton:ClearAllPoints()
+        modeButton:SetPoint("TOPRIGHT", compact and -34 or -124, -6)
+        modeButton:SetText(compact and L("Ampliar") or L("Compactar"))
+    end
+    modeButton = hudButton(hud, L("Compactar"), 64, 0, 0, false, function()
+        db.hudCompact = not db.hudCompact
+        applyHUDLayout()
+        refresh()
+    end)
+    applyHUDLayout()
     hud:SetScript("OnHide", function()
         stopHUDTicker()
         clearReward()
@@ -1132,7 +1224,7 @@ local function buildMap()
         if not (get and spot.entranceNames) then return end
         local ok, entrances = pcall(get, spot.map)
         for _, entrance in ipairs(ok and entrances or {}) do
-            local name = entrance.name and entrance.name:lower()
+            local name = entrance.name and entrance.name:gsub("[A-Z]", string.lower)
             for _, alias in ipairs(spot.entranceNames) do
                 if name and name:find(alias, 1, true) and entrance.position then
                     local x, y = entrance.position:GetXY()
@@ -1939,7 +2031,7 @@ init:SetScript("OnEvent", guard(L("Inicio"), function(_, event, name)
                 personalRate = function(spot, level, class)
                     return session.personalRate(db.sessions, spot.id, playerCharacter(), level, class)
                 end,
-                history = function() return session.history(db.sessions, playerCharacter(), 8) end,
+                history = function() return session.history(db.sessions, playerCharacter(), false) end,
                 isCrowded = function(spotID)
                     local stamp = db.crowdedSpots and db.crowdedSpots[spotID]
                     local age = stamp and GetServerTime() - stamp

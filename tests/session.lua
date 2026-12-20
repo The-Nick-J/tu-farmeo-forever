@@ -32,8 +32,17 @@ local function event(name, ...)
     end
 end
 
+local balance = 1000000
+function GetMoney() return balance end
 local function chat(name, lineID, message)
     event(name, message, "", "", "", "", "", 0, 0, "", 0, lineID)
+end
+
+local function coinLoot(lineID, copper, walletFirst)
+    balance = balance + copper
+    if walletFirst then event("PLAYER_MONEY") end
+    chat("CHAT_MSG_MONEY", lineID, "texto no utilizado para el importe")
+    if not walletFirst then event("PLAYER_MONEY") end
 end
 
 function GetTime() return now end
@@ -107,17 +116,19 @@ event("MAIL_SHOW")
 event("MERCHANT_SHOW")
 chat(loot, 14, single(ally))
 event("MAIL_CLOSED")
-chat(money, 15, "Obtienes 90 oro")
+coinLoot(15, 900000)
 event("MERCHANT_CLOSED")
 chat(loot, 16, single(boundary))
-chat(money, 17, "Obtienes 1 oro, 2 plata, 3 cobre")
-chat(money, 17, "Obtienes 1 oro, 2 plata, 3 cobre")
-chat(money, 18, "Obtienes 1p")
-chat(money, 19, "Tu parte del botín es 4 plata. (9 oro depositado en el banco de hermandad)")
-chat(money, 20, "Obtienes |cffffff004|r|TInterface\\MoneyFrame\\UI-GoldIcon:8:8:2:0|t 5 cobre")
-chat(money, 21, "Obtienes 1 plata, 2 plata")
-chat(money, 22, "Recibes 17 oro por una venta")
+coinLoot(17, 10203)
+chat(money, 17, "línea duplicada")
+coinLoot(18, 100, true)
+coinLoot(19, 400)
+coinLoot(20, 40005)
+chat(money, 21, "aviso sin incremento")
+now = now + 1
 event("PLAYER_MONEY")
+balance = balance + 170000
+event("PLAYER_MONEY") -- Unrelated wallet credit must not count on its own.
 event("BAG_UPDATE_DELAYED")
 event("PLAYER_LEAVING_WORLD")
 event("PLAYER_ENTERING_WORLD")
@@ -129,8 +140,8 @@ ages[a], ages[b], ages[c], ages[d], ages[e], ages[f] = 1, 2, 4, 1, 0, nil
 exact[a], exact[b], exact[c], exact[d], exact[e], exact[f] = true, true, true, false, true, true
 now = 60
 local totals, elapsed = session.live()
-assert(elapsed == 60 and totals.coins == 50708 and totals.quantity == 12 and totals.skipped == 6)
-assert(totals.auction == 0 and totals.noAuction == 11 and totals.missing == 8)
+assert(elapsed == 60 and totals.coins == 50708 and totals.quantity == 12 and totals.skipped == 4)
+assert(totals.auction == 0 and totals.noAuction == 12 and totals.missing == 8)
 assert(requests[123] == 1 and requests[128] == nil)
 event("ITEM_DATA_LOAD_RESULT", 123, false)
 assert(session.live().auction == 0)
@@ -147,7 +158,7 @@ event("GET_ITEM_INFO_RECEIVED", 123, true)
 totals = session.live()
 assert(refreshed[123] == 2 and next(refreshed, 123) == nil)
 market.sessionQuote = quote
-assert(totals.auction == 575 and totals.vendor == 2502 and totals.noAuction == 4 and totals.missing == 1)
+assert(totals.auction == 575 and totals.vendor == 2502 and totals.noAuction == 5 and totals.missing == 1)
 prices[a] = 307
 auctionUpdate()
 assert(session.live().auction == 1749)
@@ -158,8 +169,8 @@ local first = assert(session.stop())
 assert(first == history.ruta[2] and history.ruta[1] == legacy and history.otra == nil)
 assert(first.seconds == 61 and first.capturedAt == GetServerTime() and first.coinsCopper == 50708)
 assert(first.auctionNetCopper == 632 and first.vendorCopper == 2502 and first.direct == 5.3210)
-assert(first.captureAvailable and first.skipped == 6 and first.lootQuantity == 13 and first.unvaluedQuantity == 2)
-assert(first.loot[allyKey] == nil and first.combat == nil and first.noAuctionQuantity == 5)
+assert(first.captureAvailable and first.skipped == 4 and first.lootQuantity == 13 and first.unvaluedQuantity == 2)
+assert(first.loot[allyKey] == nil and first.combat == nil and first.noAuctionQuantity == 6)
 local quote = assert(first.loot[aKey])
 assert(quote.quantity == 6 and quote.link == a and quote.auctionSource == "Auctionator" and quote.source == "Auctionator")
 assert(quote.auctionUnitCopper == 111 and quote.auctionGrossCopper == 666 and quote.auctionNetCopper == 632)
@@ -167,11 +178,11 @@ assert(quote.auctionAgeDays == 1 and quote.vendorUnitCopper == 90 and quote.vend
 assert(first.loot[bKey].source == "vendedor" and first.loot[bKey].auctionUnitCopper == 250)
 assert(first.loot[cKey].auctionStatus == "not_current" and first.loot[cKey].auctionUnitCopper == nil)
 assert(first.loot[dKey].auctionStatus == "no_exact_price" and first.loot[dKey].totalCopper == 30)
-assert(first.loot[eKey].source == "vendedor" and first.loot[eKey].auctionGrossCopper == 5555)
+assert(first.loot[eKey].source == "vendedor" and first.loot[eKey].auctionStatus == "not_tradeable" and not first.loot[eKey].auctionGrossCopper)
 assert(first.loot[fKey].auctionStatus == "not_current" and not first.loot[fKey].auctionAgeDays)
 assert(first.loot[laterKey].auctionStatus == "item_pending" and requests[129] == 1)
 assert(session.stop() == nil and not session.running())
-chat(money, 24, "Obtienes 5 oro")
+coinLoot(24, 50000)
 prices[a], ages[a] = 801, 0
 items[laterKey] = { vendor = 70 }
 event("GET_ITEM_INFO_RECEIVED", 129, true)
@@ -255,22 +266,22 @@ session.init(history, function(_, fn) return fn end, function(...) rewards[#rewa
 session.start("racha")
 for line = 10, 15 do
     now = now + 1
-    chat(money, line, "Obtienes 1 plata")
+    coinLoot(line, 100)
     runPending()
 end
 assert(#rewards == 6 and rewards[6][3] == 6 and not rewards[6][5])
-chat(money, 16, "Obtienes 2 plata")
-chat(money, 17, "Obtienes 2 plata")
+coinLoot(16, 200)
+coinLoot(17, 200)
 runPending()
 assert(#rewards == 7 and rewards[7][1] == 400 and rewards[7][3] == 7 and rewards[7][5])
 now = now + 8
-chat(money, 18, "Obtienes 1 plata")
+coinLoot(18, 100)
 runPending()
 assert(rewards[8][3] == 1)
 market.invalidate()
 session.live()
 assert(#rewards == 8)
-chat(money, 19, "Obtienes 20 plata")
+coinLoot(19, 2000)
 assert(session.stop().bestRewardCopper == 2000)
 runPending()
 assert(#rewards == 8)
@@ -288,7 +299,7 @@ end
 
 boot("fixture")
 session.start("recarga", {character = "fixture", level = 38, class = "HUNTER"})
-chat(money, 201, "Obtienes 1 oro")
+coinLoot(201, 10000)
 chat(loot, 202, single(a))
 now = now + 300
 event("PLAYER_DEAD")
@@ -310,7 +321,7 @@ assert(resumed.seconds == 310 and resumed.pausedSeconds == 20 and resumed.deaths
 assert(#history.recarga == 1 and resumed.lootQuantity == 1)
 
 session.start("expirada", {character = "fixture", level = 38, class = "HUNTER"})
-chat(money, 203, "Obtienes 1 oro")
+coinLoot(203, 10000)
 chat(loot, 204, single(a))
 now = now + 600
 local finishedAt = GetServerTime()
@@ -327,7 +338,7 @@ boot("fixture")
 assert(#history.expirada == 1)
 
 session.start("cambio", {character = "fixture", level = 38})
-chat(money, 205, "Obtienes 1 oro")
+coinLoot(205, 10000)
 now = now + 600
 event("PLAYER_LOGOUT")
 savedState.activeSession.entry = nil -- Simulate a checkpoint from 0.3.0-beta.1.
@@ -343,11 +354,11 @@ assert(not session.setManualPause(true))
 local afk = false
 UnitIsAFK = function() return afk end
 session.start("pausa-manual", {character = "fixture", level = 38})
-chat(money, 301, "Obtienes 1 oro")
+coinLoot(301, 10000)
 now = now + 30
 assert(session.setManualPause(true))
 now = now + 15
-chat(money, 302, "Obtienes 6 oro")
+coinLoot(302, 60000)
 chat(loot, 303, single(a))
 chat(loot, 304, secret)
 event("PLAYER_DEAD")
@@ -375,7 +386,7 @@ assert(afkTime == 30 and afkPaused and afkReason == "ausencia")
 afk = false
 event("PLAYER_FLAGS_CHANGED", "player")
 now = now + 3
-chat(money, 305, "Obtienes 1 oro")
+coinLoot(305, 10000)
 event("PLAYER_DEAD")
 local stopped = session.stop()
 assert(stopped.seconds == 33 and stopped.pausedSeconds == 30)
@@ -392,16 +403,16 @@ C_Map = {
     end,
 }
 session.start("zona", {character="fixture",level=38,scopeMap=7,materialID=2771,gatherTier=65})
-chat(money, 411, "Obtienes 1 oro")
+coinLoot(411, 10000)
 now=now+60
 playerMap=71
 event("ZONE_CHANGED_INDOORS")
-chat(money, 412, "Obtienes 1 oro")
+coinLoot(412, 10000)
 now=now+60
 playerMap=12
 event("ZONE_CHANGED_NEW_AREA")
 now=now+30
-chat(money, 413, "Obtienes 50 oro")
+coinLoot(413, 500000)
 local _, e, p, why = session.live()
 assert(e==120 and p and why=="zona")
 event("PLAYER_LOGOUT")
@@ -412,7 +423,7 @@ assert(total.coins==20000 and e==120 and p and why=="zona")
 playerMap=7
 event("PLAYER_ENTERING_WORLD")
 now=now+42
-chat(money, 414, "Obtienes 1 oro")
+coinLoot(414, 10000)
 local result=session.stop()
 assert(result.scopeMap==7 and result.materialID==2771 and result.gatherTier==65 and result.coinsCopper==30000 and result.seconds==162 and result.pausedSeconds==30)
 print("OK: calibración por zona, submapas, botín ajeno ignorado y persistencia de alcance")

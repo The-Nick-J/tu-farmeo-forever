@@ -99,7 +99,9 @@ dispatch("AUCTION_HOUSE_SHOW")
 assert(registerCount==1 and type(callback)=="function")
 local function tick(delta) ui.scripts.OnUpdate(ui,delta) end
 tick(.5)
-assert(textUnder(ui,"0 o 12 p 34 c") and textUnder(ui,"oro/h neto"))
+local expectedCoins = "0 |TInterface\\MoneyFrame\\UI-GoldIcon:12:12|t  12 |TInterface\\MoneyFrame\\UI-SilverIcon:12:12|t  34 |TInterface\\MoneyFrame\\UI-CopperIcon:12:12|t"
+assert(addon.money(1234, 12, false) == expectedCoins)
+assert(textUnder(ui,expectedCoins) and textUnder(ui,"oro/h neto"))
 age=5; callback(); tick(.5)
 SlashCmdList.TUFARMEOFOREVER("top 4306")
 press(bridge,"Abrir en Materiales")
@@ -110,7 +112,7 @@ local input = assert(TuFarmeoForeverMaterialsQuantity)
 local quantityChanged = assert(input.scripts.OnTextChanged)
 input:SetText("20")
 quantityChanged(input)
-assert(textUnder(ui,"Compra al escaneo: 2 o 46 p 80 c") and textUnder(ui,"Meta: ~"))
+assert(textUnder(ui,"Compra al escaneo: " .. addon.money(24680, 12, false)) and textUnder(ui,"Meta: ~"))
 assert(TuFarmeoForeverDB.goalItemCount == nil, "the material planner must not change the HUD goal")
 SlashCmdList.TUFARMEOFOREVER("materiales 2589")
 assert(input:GetText() == "")
@@ -119,12 +121,12 @@ assert(input:GetText() == "20")
 price, icon = 4321, 12345
 callback()
 tick(.5)
-assert(textUnder(ui,"0 o 43 p 21 c") and textureUnder(ui,12345))
+assert(textUnder(ui,addon.money(4321, 12, false)) and textureUnder(ui,12345))
 local getIcon = C_Item.GetItemIconByID
 C_Item.GetItemIconByID = function() error("icon not available yet") end
 callback()
 tick(.5)
-assert(textUnder(ui,"0 o 43 p 21 c") and textureUnder(ui,"Interface\\Icons\\INV_Fabric_Silk_01"))
+assert(textUnder(ui,addon.money(4321, 12, false)) and textureUnder(ui,"Interface\\Icons\\INV_Fabric_Silk_01"))
 C_Item.GetItemIconByID = function() return {} end
 callback()
 tick(.5)
@@ -133,7 +135,7 @@ C_Item.GetItemIconByID = getIcon
 callback()
 tick(.5)
 assert(textureUnder(ui,12345))
-assert(textUnder(ui,"Compra al escaneo: 8 o 64 p 20 c"))
+assert(textUnder(ui,"Compra al escaneo: " .. addon.money(86420, 12, false)))
 age = 6 -- Another fork missed the callback; refresh cheaply without reranking.
 local rank = addon.materials.rank
 addon.materials.rank = function() error("market polling must not rerank") end
@@ -209,15 +211,15 @@ C_Item.GetItemCount=function(item, bank, charges, reagents, account)
 end
 SlashCmdList.TUFARMEOFOREVER("materiales 4306")
 input:SetText("20")
-assert(textUnder(ui,"Compra al escaneo: 10 o 88 p 20 c") and queries==0)
+assert(textUnder(ui,"Compra al escaneo: " .. addon.money(108820, 12, false)) and queries==0)
 local bags=assert(control("Contar bolsas"))
 local beforeRank,beforeScan=rankCalls,scanReads
 bags.scripts.OnClick(bags)
-assert(textUnder(ui,"Llevas 5") and textUnder(ui,"Faltan 15 · compra 8 o 16 p 15 c"))
+assert(textUnder(ui,"Llevas 5") and textUnder(ui,"Faltan 15 · compra " .. addon.money(81615, 12, false)))
 held=30; dispatch("BAG_UPDATE_DELAYED")
 assert(textUnder(ui,"Meta cubierta") and not textUnder(ui,"Meta: ~"))
 held=blocked; dispatch("BAG_UPDATE_DELAYED")
-assert(textUnder(ui,"No pude leer tus bolsas") and textUnder(ui,"10 o 88 p 20 c"))
+assert(textUnder(ui,"No pude leer tus bolsas") and textUnder(ui,addon.money(108820, 12, false)))
 assert(queries==3 and rankCalls==beforeRank and scanReads==beforeScan)
 bags.scripts.OnClick(bags)
 assert(not textUnder(ui,"No pude leer tus bolsas") and textUnder(ui,"Compra al escaneo"))
@@ -274,5 +276,5 @@ for _, level in ipairs({1, 30, 60}) do
 end
 UnitLevel = originalLevel
 assert(#messages == beforeMessages, messages[#messages])
-assert(iterations==84)
+assert(iterations==3 * #addon.materials.catalog and #addon.materials.catalog >= 28)
 io.write(("OK: %d pantallas reales de Materiales en escenarios sin AH o profesión\n"):format(iterations))

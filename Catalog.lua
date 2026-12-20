@@ -9,7 +9,8 @@ local accents = {
     {"úÚüÜ", "u"}, {"ñÑ", "n"},
 }
 local function normalize(value)
-    value = value:lower()
+    -- Byte-wise lower() can corrupt UTF-8 on Windows before accent folding.
+    value = value:gsub("[A-Z]", string.lower)
     for _, pair in ipairs(accents) do
         -- Lua patterns operate on bytes, so replace each complete UTF-8 character.
         for letter in pair[1]:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
