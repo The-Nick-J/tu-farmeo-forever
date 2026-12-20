@@ -165,7 +165,7 @@ local function button(parent, title, width, x, y, callback)
     return b
 end
 
-local hudHeight, hudWidth = 321, 404
+local hudHeight, hudWidth, compactHeight = 321, 404, 205
 local function hudButton(parent, title, width, x, y, primary, callback)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(width, 26)
@@ -466,9 +466,10 @@ local function refreshTimer(force)
         goalText = ("Meta · %d / %d %s"):format(count, db.goalItemCount or 0, db.goalItemName or "")
         if (db.goalItemCount or 0) > 0 then progress = count / db.goalItemCount end
     end
-    setTextIfChanged(goalLine, goalText or (saved and "Revisa el botín en Historial." or
-        total and (hourly and "Detalles muestra el ritmo por fuente y tu mejor botín." or "El oro/h estimado aparece al minuto.")
-        or "Busca una ruta o inicia el registro."))
+    setTextIfChanged(goalLine, goalText or (saved and (db.hudCompact and "Amplía para revisar el botín en Historial." or "Revisa el botín en Historial.") or
+        total and (hourly and (db.hudCompact and "Oro/h incluye botín aún sin vender."
+            or "Detalles muestra el ritmo por fuente y tu mejor botín.") or "El oro/h estimado aparece al minuto.")
+        or (db.hudCompact and "Inicia el registro o amplía para elegir una ruta." or "Busca una ruta o inicia el registro.")))
     goalTrack:SetShown(progress ~= nil)
     goalFill:SetShown(progress ~= nil and progress > 0)
     if progress and progress > 0 then goalFill:SetWidth(372 * math.min(1, progress)) end
@@ -516,8 +517,9 @@ local function refreshTimer(force)
             local height = hudHeight + details:GetStringHeight() + 8
             if hud:GetHeight() ~= height then hud:SetHeight(height) end
         end
-    elseif force and hud:GetHeight() ~= hudHeight then
-        hud:SetHeight(hudHeight)
+    elseif force then
+        local height = db.hudCompact and compactHeight or hudHeight
+        if hud:GetHeight() ~= height then hud:SetHeight(height) end
     end
 end
 
@@ -660,14 +662,17 @@ local function buildHUD()
     zoneLabel = makeLabel(hud, "GameFontHighlightSmall", 66, -46, 314)
     zoneLabel:SetMaxLines(1)
     zoneLabel:SetTextColor(.68, .72, .80)
+    local cards = {}
     local function card(x, y, caption, width, icon)
-        plate(x, y, width, 58, .041, .106, .14)
-        plate(x, y, width, 2, .09, .38, .37)
-        addon.icon(hud, icon, x + 8, y + 8, 14)
+        local bg = plate(x, y, width, 58, .041, .106, .14)
+        local line = plate(x, y, width, 2, .09, .38, .37)
+        local image = addon.icon(hud, icon, x + 8, y + 8, 14)
         local captionLabel = makeLabel(hud, "GameFontHighlightSmall", x + 26, -y - 10, width - 28)
         captionLabel:SetText(caption)
         captionLabel:SetTextColor(.65, .72, .82)
-        return makeLabel(hud, "GameFontHighlightLarge", x + 8, -y - 29, width - 14)
+        local value = makeLabel(hud, "GameFontHighlightLarge", x + 8, -y - 29, width - 14)
+        cards[#cards + 1] = {x=x, y=y, width=width, bg=bg, line=line, image=image, label=captionLabel, value=value}
+        return value
     end
     moneyValue = card(16, 70, "MONEDAS RECOGIDAS", 183, "coin")
     lootValue = card(205, 70, "BOTÍN SI LO VENDES", 183, "loot")
@@ -762,11 +767,13 @@ local function buildHUD()
         detailsOpen = not detailsOpen
         refresh()
     end)
-    hudButton(hud, "Mapa", 84, 304, 46, false, function() openSpotMap(spots[selected], db.selectedArea, measurementRoute and measurementRoute.point) end)
-    hudButton(hud, "Materiales", 84, 16, 12, false, function() showMaterials() end)
-    hudButton(hud, "Buscar", 65, 106, 12, false, function() showSearch() end)
-    hudButton(hud, "Top", 50, 177, 12, false, function() showTop() end)
-    hudButton(hud, "Historial", 80, 233, 12, false, function() showJournal() end)
+    local mapButton = hudButton(hud, "Mapa", 84, 304, 46, false, function() openSpotMap(spots[selected], db.selectedArea, measurementRoute and measurementRoute.point) end)
+    local navigationButtons = {
+        hudButton(hud, "Materiales", 84, 16, 12, false, function() showMaterials() end),
+        hudButton(hud, "Buscar", 65, 106, 12, false, function() showSearch() end),
+        hudButton(hud, "Top", 50, 177, 12, false, function() showTop() end),
+        hudButton(hud, "Historial", 80, 233, 12, false, function() showJournal() end),
+    }
     goalButton = hudButton(hud, "Meta", 69, 319, 12, false, function()
         if goalPopup then goalPopup:SetShown(not goalPopup:IsShown()) end
     end)
@@ -843,6 +850,54 @@ local function buildHUD()
     rewardValue = makeLabel(reward, "GameFontHighlightLarge", 78, -47, 305)
     rewardValue:SetJustifyH("CENTER")
     reward:Hide()
+    local modeButton
+    local function applyHUDLayout()
+        local compact = db.hudCompact == true
+        local function place(region, x, y)
+            region:ClearAllPoints()
+            region:SetPoint("TOPLEFT", hud, "TOPLEFT", x, -y)
+        end
+        for _, c in ipairs(cards) do
+            local y = compact and (c.y == 70 and 66 or 102) or c.y
+            c.bg:SetHeight(compact and 33 or 58)
+            place(c.bg, c.x, y)
+            place(c.line, c.x, y)
+            place(c.image, c.x + 8, y + 8)
+            place(c.label, c.x + 26, y + (compact and 4 or 10))
+            place(c.value, c.x + (compact and 26 or 8), y + (compact and 16 or 29))
+            c.value:SetWidth(c.width - (compact and 32 or 14))
+            c.value:SetFontObject(compact and "GameFontHighlightSmall" or "GameFontHighlightLarge")
+        end
+        place(status, 16, compact and 140 or 197)
+        place(goalLine, 16, compact and 155 or 217)
+        place(goalTrack, 16, compact and 168 or 234)
+        place(goalFill, 16, compact and 168 or 234)
+        local function action(widget, x)
+            widget:ClearAllPoints()
+            widget:SetPoint("BOTTOMLEFT", x, compact and 7 or 46)
+        end
+        action(startButton, 16)
+        action(pauseButton, 112)
+        action(mapButton, compact and 208 or 304)
+        action(goalButton, 319)
+        if not compact then
+            goalButton:ClearAllPoints()
+            goalButton:SetPoint("BOTTOMLEFT", 319, 12)
+        end
+        for _, widget in ipairs(navigationButtons) do widget:SetShown(not compact) end
+        for _, widget in ipairs({detailsButton, volumeButton, effectsButton}) do widget:SetShown(not compact) end
+        if compact then detailsOpen = false; volumePopup:Hide() end
+        goalPopup:Hide()
+        modeButton:ClearAllPoints()
+        modeButton:SetPoint("TOPRIGHT", compact and -34 or -124, -6)
+        modeButton:SetText(compact and "Ampliar" or "Compactar")
+    end
+    modeButton = hudButton(hud, "Compactar", 64, 0, 0, false, function()
+        db.hudCompact = not db.hudCompact
+        applyHUDLayout()
+        refresh()
+    end)
+    applyHUDLayout()
     hud:SetScript("OnHide", function()
         stopHUDTicker()
         clearReward()
