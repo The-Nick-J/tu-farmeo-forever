@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local hover = {}
 addon.hover = hover
 
@@ -97,7 +98,7 @@ local function borderedIcon(path, x, y, size)
 end
 
 local function amount(gold)
-    return ("%.2f"):format(gold):gsub("%.", ",")
+    return ("%.2f"):format(gold):gsub("%.", addon.english and "." or ",")
 end
 
 local function rule(top, width)
@@ -125,25 +126,25 @@ local function marketBlock(top, width, spot, area, rank)
     local estimate = rank and rank.value or addon.market.estimate(spot, area)
     local inner = width - padding * 2
     if rank and rank.personal then
-        local note = rank.preliminary and "TU DATO PRELIMINAR" or "TU HISTORIAL"
-        top = top + label(note .. "   ·   Precios actuales", "GameFontNormalSmall", palette.accent,
+        local note = rank.preliminary and L("TU DATO PRELIMINAR") or L("TU HISTORIAL")
+        top = top + label(note .. L("   ·   Precios actuales"), "GameFontNormalSmall", palette.accent,
             padding, top, inner) + 5
         icon(icons.coin, padding, top, 18)
-        top = top + label(amount(rank.total) .. " oro/h potencial", "GameFontNormalLarge",
+        top = top + label(amount(rank.total) .. L(" oro/h potencial"), "GameFontNormalLarge",
             palette.gold, padding + 24, top, inner - 24) + 8
-        top = top + label(("%d sesiones · %.1f min activos · Botín revalorizado"):format(rank.sessions,
+        top = top + label(L("%d sesiones · %.1f min activos · Botín revalorizado"):format(rank.sessions,
             rank.personalSeconds / 60), "GameFontHighlightSmall", palette.muted, padding, top, inner) + 8
         return rule(top, width)
     end
     if not estimate then return top end
     local model = estimate.model
     if not model or (estimate.known == 0 and estimate.copper <= 0) then
-        top = top + label(model and "Precios de botín pendientes" or "Botín sin muestra pública",
+        top = top + label(model and L("Precios de botín pendientes") or L("Botín sin muestra pública"),
             "GameFontNormal", palette.warning, padding, top, inner) + 6
         for i, quote in ipairs(estimate.quotes or {}) do
             if i > 2 then break end
-            local text = ("%s · %s oro/u · %s"):format(quote.name, amount(quote.price),
-                quote.auction and "Subasta neta" or "Vendedor")
+            local text = L("%s · %s oro/u · %s"):format(quote.name, amount(quote.price),
+                quote.auction and L("Subasta neta") or L("Vendedor"))
             top = top + label(text, "GameFontHighlightSmall", palette.muted, padding, top, inner) + 3
         end
         return top + 3
@@ -153,33 +154,33 @@ local function marketBlock(top, width, spot, area, rank)
     local factor = adjusted and rank.pace / model.pace or 1
     local total = (estimate.copper + estimate.vendor + estimate.auction) * factor
     local reference = model.classic and "CLASSIC 1.12" or "FOREVER"
-    reference = reference .. (adjusted and "   ·   AJUSTADO AL NIVEL" or "   ·   REFERENCIA")
+    reference = reference .. (adjusted and L("   ·   AJUSTADO AL NIVEL") or L("   ·   REFERENCIA"))
     top = top + label(reference, "GameFontNormalSmall", model.classic and palette.warning or palette.accent,
         padding, top, inner) + 5
     icon(icons.coin, padding, top + 2, 18)
-    top = top + label("≈ " .. amount(total) .. " oro/h potencial", "GameFontNormalLarge", palette.gold,
+    top = top + label("≈ " .. amount(total) .. L(" oro/h potencial"), "GameFontNormalLarge", palette.gold,
         padding + 24, top, inner - 24) + 9
 
     local cell = (inner - 12) / 3
-    metric("Monedas", estimate.copper * factor, icons.coin, padding, top, cell)
-    metric("Vendedor", estimate.vendor * factor, icons.vendor, padding + cell + 6, top, cell)
-    metric("Subasta neta", estimate.auction * factor, icons.auction, padding + (cell + 6) * 2, top, cell)
+    metric(L("Monedas"), estimate.copper * factor, icons.coin, padding, top, cell)
+    metric(L("Vendedor"), estimate.vendor * factor, icons.vendor, padding + cell + 6, top, cell)
+    metric(L("Subasta neta"), estimate.auction * factor, icons.auction, padding + (cell + 6) * 2, top, cell)
     top = top + 50
 
-    local pace = ("%.0f %s/h"):format(adjusted and rank.pace or model.pace, model.skinning and "desuellos" or "bajas")
+    local pace = ("%.0f %s/h"):format(adjusted and rank.pace or model.pace, model.skinning and L("desuellos") or L("bajas"))
     local sample = model.opened or model.sample
-    local basis = model.classic and "Sin muestra de Forever"
-        or sample and sample > 0 and ("%d saqueos%s"):format(sample, sample < 30 and " · muestra pequeña" or "")
-        or "Sin muestra confirmada"
-    top = top + label(pace .. (adjusted and (" · %.0f%% recuperación"):format(rank.recovery * 100) or " de referencia") .. " · " .. basis,
+    local basis = model.classic and L("Sin muestra de Forever")
+        or sample and sample > 0 and L("%d saqueos%s"):format(sample, sample < 30 and L(" · muestra pequeña") or "")
+        or L("Sin muestra confirmada")
+    top = top + label(pace .. (adjusted and L(" · %.0f%% recuperación"):format(rank.recovery * 100) or L(" de referencia")) .. " · " .. basis,
         "GameFontHighlightSmall", palette.muted, padding, top, inner) + 4
 
     local flags = {}
-    if estimate.missing > 0 then flags[#flags + 1] = ("%d sin precio · parcial"):format(estimate.missing) end
-    if rank and rank.difficulty then flags[#flags + 1] = "Combate exigente" end
-    if rank and rank.crowded then flags[#flags + 1] = "Zona concurrida" end
-    if model.skinning then flags[#flags + 1] = "Requiere Desuello" end
-    if model.containers then flags[#flags + 1] = "Incluye almejas" end
+    if estimate.missing > 0 then flags[#flags + 1] = L("%d sin precio · parcial"):format(estimate.missing) end
+    if rank and rank.difficulty then flags[#flags + 1] = L("Combate exigente") end
+    if rank and rank.crowded then flags[#flags + 1] = L("Zona concurrida") end
+    if model.skinning then flags[#flags + 1] = L("Requiere Desuello") end
+    if model.containers then flags[#flags + 1] = L("Incluye almejas") end
     if #flags > 0 then
         top = top + label(table.concat(flags, "   ·   "), "GameFontHighlightSmall", palette.warning,
             padding, top, inner) + 4
@@ -204,9 +205,7 @@ end
 
 local function unitPrice(copper)
     if type(copper) ~= "number" or copper <= 0 then return "—" end
-    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
-    return (g > 0 and g .. "|cffffce54o|r " or "")
-        .. (s > 0 and s .. "|cffd5ddea p|r " or "") .. (c > 0 and c .. "|cffed995fc|r" or "")
+    return addon.money(copper, 12, true)
 end
 
 local function lootTable(source, spot, area, top, width)
@@ -217,16 +216,16 @@ local function lootTable(source, spot, area, top, width)
     local page = math.max(1, math.min(source.lootPage or 1, pages))
     source.lootPage, source.lootPages = page, pages
     local right = width - padding
-    label("Por unidad" .. (pages > 1 and (" · Rueda %d/%d"):format(page,pages) or ""),
+    label(L("Por unidad") .. (pages > 1 and L(" · Rueda %d/%d"):format(page,pages) or ""),
         "GameFontNormalSmall", palette.gold, padding, top, right-padding-183)
-    label("Subasta", "GameFontNormalSmall", palette.accent, right-182, top, 94, "RIGHT")
-    label("Vendedor", "GameFontNormalSmall", palette.muted, right-85, top, 85, "RIGHT")
+    label(L("Subasta"), "GameFontNormalSmall", palette.accent, right-182, top, 94, "RIGHT")
+    label(L("Vendedor"), "GameFontNormalSmall", palette.muted, right-85, top, 85, "RIGHT")
     top = top + 17
     for i = (page-1)*size+1, math.min(page*size,#ids) do
         local name, art, price, vendor, status = addon.market.lootPrice(ids[i])
         borderedIcon(art or icons.loot, padding, top, 22)
         local h = label(name, "GameFontHighlightSmall", palette.text, padding+27, top+4, right-padding-212)
-        local a = label(price and unitPrice(price) or status=="not_current" and "Antiguo" or "—",
+        local a = label(price and unitPrice(price) or status=="not_current" and L("Antiguo") or "—",
             "GameFontHighlightSmall", palette.accent, right-182, top+4, 94, "RIGHT")
         local v = label(unitPrice(vendor), "GameFontHighlightSmall", palette.text, right-85, top+4, 85, "RIGHT")
         top = top + math.max(26,h+8,a+8,v+8)
@@ -251,27 +250,27 @@ function hover.show(source, spot, area, personal, map, rank)
     if model then top = rule(top, width) end
     local sectors = (_G.TuFarmeoForeverCombatLevels or {})[spot.id]
     local sector = sectors and sectors.areas and sectors.areas[area]
-    local objective = sector and sector.name or addon.enemyNames.targetText(spot)
-    top = detail("Objetivo", objective, icons.target, top, width)
-    top = detail("Botín", spot.loot, icons.loot, top, width)
+    local objective = sector and L(sector.name) or addon.enemyNames.targetText(spot)
+    top = detail(L("Objetivo"), objective, icons.target, top, width)
+    top = detail(L("Botín"), spot.loot, icons.loot, top, width)
     if rank and addon.market.lootList then top = lootTable(source, spot, area, top, width) end
     if personal ~= nil and not (rank and rank.personal) then
-        top = top + label("Historial de la ruta · " .. amount(personal) .. " oro/h", "GameFontNormalSmall",
+        top = top + label(L("Historial de la ruta · ") .. amount(personal) .. L(" oro/h"), "GameFontNormalSmall",
             palette.accent, padding, top, inner) + 8
     end
     if model then
         top = rule(top, width)
-        local credit = "Tasas · " .. model.source
-        local targets = addon.enemyNames.list(model.enemyIDs or model.npcs, 4) or (not model.npcs and model.targets)
+        local credit = L("Tasas · ") .. model.source
+        local targets = addon.enemyNames.list(model.enemyIDs or model.npcs, 4) or ((addon.english or not model.npcs) and model.targets)
         if targets then credit = credit .. " · " .. targets end
         top = top + label(credit, "GameFontHighlightSmall", palette.muted, padding, top, inner) + 4
         if hasAuction then
-            top = top + label("Auctionator · 5 % de comisión al vender", "GameFontHighlightSmall",
+            top = top + label(L("Auctionator · 5 % de comisión al vender"), "GameFontHighlightSmall",
                 palette.muted, padding, top, inner) + 4
         end
     end
     if map then
-        top = top + label("Clic en la moneda para abrir el farmeo", "GameFontHighlightSmall",
+        top = top + label(L("Clic en la moneda para abrir el farmeo"), "GameFontHighlightSmall",
             palette.muted, padding, top, inner, "RIGHT") + 3
     end
 

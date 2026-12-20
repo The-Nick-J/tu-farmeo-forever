@@ -2,6 +2,7 @@
 const fs=require('node:fs'), path=require('node:path'), sharp=require('sharp')
 const folder=path.join(__dirname,'../Data/Icons')
 const shapes={
+ settings:'M13 2H19L20 6 23 7 27 5 30 10 27 13V18L30 21 27 26 23 24 20 26 19 30H13L12 26 9 24 5 26 2 21 5 18V13L2 10 5 5 9 7 12 6Z M16 11A5 5 0 1 1 15.99 11',
  map:'M3 8L12 4 21 8 29 4V24L21 28 12 24 3 28Z M12 4V24 M21 8V28',
  target:'M16 2V10 M16 22V30 M2 16H10 M22 16H30 M16 5A11 11 0 1 1 15.99 5 M15 16H17',
  loot:'M3 14V11Q3 6 8 6H24Q29 6 29 11V26H3Z M3 15H12 M20 15H29 M13 13H19V20H13Z',

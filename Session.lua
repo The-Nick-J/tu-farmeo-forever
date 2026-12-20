@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local session = { revision = 0 }
 addon.session = session
 
@@ -374,8 +375,8 @@ local function observeWallet(current)
 end
 
 function session.moneyDiagnostic()
-    if not active then return "Tu Farmeo Forever · Sin sesión activa." end
-    return ("Monedas desde la última carga · %d mensajes · %d aumentos · %d coincidencias · %d sin confirmar"):format(
+    if not active then return L("Tu Farmeo Forever · Sin sesión activa.") end
+    return L("Monedas desde la última carga · %d mensajes · %d aumentos · %d coincidencias · %d sin confirmar"):format(
         active.moneyMessages or 0, active.moneyGains or 0, active.moneyMatched or 0, active.moneyExpired or 0)
 end
 
@@ -650,12 +651,12 @@ local function restoreSession(character)
     checkScope(false)
     syncTransactionPause()
     checkCalibration(true)
-    print(active.manualPause and "Tu Farmeo Forever: sesión recuperada en pausa manual."
-        or "Tu Farmeo Forever: sesión de farmeo reanudada tras la recarga.")
+    print(active.manualPause and L("Tu Farmeo Forever: sesión recuperada en pausa manual.")
+        or L("Tu Farmeo Forever: sesión de farmeo reanudada tras la recarga."))
 end
 
 function session.init(sessions, guard, reward, savedState, character, professionRank)
-    history, formats, onReward = sessions, loadFormats(), reward and guard("Aviso de botín", reward)
+    history, formats, onReward = sessions, loadFormats(), reward and guard(L("Aviso de botín"), reward)
     persistence, characterAtInit, readProfessionRank = savedState, character, professionRank
     local events = CreateFrame("Frame")
     local lootOK, lootRegistered = pcall(events.RegisterEvent, events, lootEvent)
@@ -673,7 +674,7 @@ function session.init(sessions, guard, reward, savedState, character, profession
     for event in pairs(zoneEvents) do pcall(events.RegisterEvent, events, event) end
     pcall(events.RegisterEvent, events, "GROUP_ROSTER_UPDATE")
     for event in pairs(transactionEvents) do events:RegisterEvent(event) end
-    events:SetScript("OnEvent", guard("Sesión", function(_, event, text, ...)
+    events:SetScript("OnEvent", guard(L("Sesión"), function(_, event, text, ...)
         if event == "PLAYER_LOGIN" then
             local guid = UnitGUID and plain(UnitGUID("player")) or characterAtInit
             if not active then restoreSession(guid) end

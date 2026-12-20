@@ -9,6 +9,15 @@ Addon **2.0 beta** para WoW Forever. Te ayuda a elegir rutas de farmeo, comparar
 
 Funciona con el mapa normal y con OpenMap. Auctionator es opcional y se necesita para consultar precios de subasta.
 
+## Idioma / Language
+
+- El idioma sigue al de WoW. Para cambiarlo abre el icono del minimapa, pulsa la rueda dentada y elige **Automático**, **Español** o **English**. Confirma con **Aplicar y recargar**. También puedes usar `/tf ajustes`.
+- The addon uses Spanish on Spanish clients and English on other clients. Click the minimap icon, then the gear, or type `/tf settings`. Select a language and click **Apply and reload**.
+
+## Quick start in English
+
+Open `/tf top` for farms at your level or `/tf materials` to compare gathering routes. Search in English or Spanish. Click **Map** to locate a farm or **Open HUD** and **Start** to track loot. Use `/tf history` to review sessions. Auctionator is optional. A scan updates auction prices, and estimated sales are separate from coins collected.
+
 ## Uso básico
 
 - Pulsa el icono del minimapa para abrir **Top farmeos**, **Materiales**, **Buscar farmeos** o **Historial**. También puedes usar `/tf`, `/tf top`, `/tf materiales` y `/tf buscar`.

@@ -5,6 +5,7 @@ addon.lootNames = lootNames
 -- ItemSparse.Display_lang for Forever 1.60.1.71139 (esMX), including client hotfixes.
 -- Each row also lists the labels accepted by the legacy catalog.
 local items = {
+    [7973] = {"Almeja de boca grande", "Big-mouth Clam"},
     [785] = {"Marregal", "Mageroyal"},
     [1080] = {"Carne de cóndor dura", "Tough Condor Meat"},
     [1686] = {"Bigote de cerdas", "Bristly Whisker"},
@@ -121,19 +122,27 @@ table.sort(patterns, function(a, b)
 end)
 
 function lootNames.name(id, clientName)
+    if addon.english then
+        return items[id] and items[id][2] or addon.materials and addon.materials.name(id) or clientName
+    end
     if GetLocale and GetLocale() == "esMX" and type(clientName) == "string" and clientName ~= "" then
         return clientName
     end
     if items[id] then return items[id][1] end
+    if addon.materials then return addon.materials.name(id) end
 end
 
 function lootNames.find(query)
     if type(query) ~= "string" then return end
     local needle = query:lower():gsub("[%p%c]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if addon.materialsUI then
+        local item = addon.materialsUI.resolveMaterial(query)
+        if item then return item[1], addon.materials.name(item[1]) end
+    end
     for id, names in pairs(items) do
         for _, candidate in ipairs(names) do
             local normalized = candidate:lower():gsub("[%p%c]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-            if normalized == needle then return id, names[1] end
+            if normalized == needle then return id, addon.english and names[2] or names[1] end
         end
     end
 end

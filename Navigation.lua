@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local navigation = {}
 addon.navigation = navigation
 
@@ -69,7 +70,7 @@ function navigation.mapAction(prepare, report)
         local clearFocus = request.clearFocus
         finish()
         if clearFocus then clearFocus() end
-        report("Ir al mapa", message)
+        report(L("Ir al mapa"), message)
     end
 
     local function update(elapsed)
@@ -119,7 +120,7 @@ function navigation.mapAction(prepare, report)
                 end
             end
         end
-        if request.remaining <= 0 then fail("No se pudo centrar el mapa en ese farmeo.") end
+        if request.remaining <= 0 then fail(L("No se pudo centrar el mapa en ese farmeo.")) end
     end
 
     updater:SetScript("OnUpdate", function(_, elapsed)
@@ -129,7 +130,7 @@ function navigation.mapAction(prepare, report)
 
     return function(spot, area, point)
         if not (finite(spot.map) and spot.map > 0) then
-            report("Ir al mapa", "Este farmeo no tiene un mapa asociado.")
+            report(L("Ir al mapa"), L("Este farmeo no tiene un mapa asociado."))
             return
         end
         if type(point) ~= "table" or not (finite(point[1]) and point[1] >= 0 and point[1] <= 1
@@ -189,7 +190,7 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
                     local value = area and routeModel and routeModel.areas and estimate(spot, areaIndex) or routeValue
                     local model = value and value.model
                     local entry = {index = index, spot = spot, enemies = areaEnemies, value = value,
-                        areaIndex = areaIndex > 0 and areaIndex or nil, areaName = area and area.name,
+                        areaIndex = areaIndex > 0 and areaIndex or nil, areaName = area and L(area.name),
                         requirement = requiresProfession, sample = model and (model.opened or model.sample),
                         source = model and model.source, classic = model and model.classic or enemies and enemies.historical}
                     entry.professionUnknown = requiresProfession and includeProfessions and professionStatus
@@ -220,10 +221,10 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
                         entry.difficulty = margin <= 1
                         results[#results + 1] = entry
                     else
-                        local loot = not model and "Sin muestra de botín"
-                            or not hasReference and "Ritmo de referencia pendiente"
-                            or not hasLoot and "Valor del botín pendiente"
-                        if not hasLevels then entry.reason = "Nivel enemigo sin confirmar" end
+                        local loot = not model and L("Sin muestra de botín")
+                            or not hasReference and L("Ritmo de referencia pendiente")
+                            or not hasLoot and L("Valor del botín pendiente")
+                        if not hasLevels then entry.reason = L("Nivel enemigo sin confirmar") end
                         if loot then entry.reason = entry.reason and (entry.reason .. " · " .. loot) or loot end
                         unscored[#unscored + 1] = entry
                     end
@@ -252,8 +253,9 @@ function navigation.filterTop(entries, query, ratedOnly)
         local match = entry.total ~= nil or not ratedOnly
         if match and #words > 0 then
             local spot = entry.spot
-            local text = normalize(table.concat({spot.name, spot.zone or "", entry.areaName or "",
+            local text = spot.searchText or normalize(table.concat({spot.name, spot.zone or "",
                 spot.target or "", spot.loot or "", spot.keywords or ""}, " "))
+            if entry.areaName then text = text .. " " .. normalize(entry.areaName) end
             for _, word in ipairs(words) do
                 if not text:find(word, 1, true) then match = false; break end
             end
@@ -273,7 +275,7 @@ local function journalLoot(entry)
         if type(item) == "table" and finite(item.quantity) and item.quantity > 0 then
             local name = type(item.link) == "string" and item.link:match("|h%[([^%]]+)%]|h")
             local value = finite(item.totalCopper) and math.max(0, item.totalCopper) or 0
-            list[#list + 1] = {name = name or (item.itemID and ("Objeto #" .. item.itemID) or "Objeto sin nombre"),
+            list[#list + 1] = {name = item.itemID and addon.lootNames and addon.lootNames.name(item.itemID, name) or name or (item.itemID and (L("Objeto #") .. item.itemID) or L("Objeto sin nombre")),
                 key = tostring(key), value = value, quantity = item.quantity, source = item.source}
         end
     end
@@ -342,14 +344,14 @@ function navigation.setup(spots, ui, actions)
         if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = top:GetName() end
 
         badge(top, "top", "INV_Misc_Coin_01", 18, 14, 36)
-        label(top, "GameFontNormalLarge", 64, -13, 430):SetText("Top farmeos")
-        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText("Combate en solitario   ·   Clic para ver mapa   ·   Clic derecho para HUD")
+        label(top, "GameFontNormalLarge", 64, -13, 430):SetText(L("Top farmeos"))
+        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText(L("Combate en solitario   ·   Clic para ver mapa   ·   Clic derecho para HUD"))
         accent(top, 18, 56, 518, 1, .21, .27, .35)
         local close = CreateFrame("Button", nil, top, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT", -4, -4)
         close:SetScript("OnClick", function() top:Hide() end)
 
-        label(top, "GameFontHighlight", 18, -106, 46):SetText("Nivel")
+        label(top, "GameFontHighlight", 18, -106, 46):SetText(L("Nivel"))
         local levelBox = CreateFrame("EditBox", nil, top, "InputBoxTemplate")
         levelBox:SetSize(43, 22)
         levelBox:SetPoint("TOPLEFT", 68, -101)
@@ -363,7 +365,7 @@ function navigation.setup(spots, ui, actions)
         searchBox:SetAutoFocus(false)
         searchBox:SetMaxLetters(60)
         local placeholder = label(top, "GameFontHighlightSmall", 30, -70, 375)
-        placeholder:SetText("Buscar por zona, enemigo o botín")
+        placeholder:SetText(L("Buscar por zona, enemigo o botín"))
         placeholder:SetTextColor(.62,.69,.80)
         local source = label(top, "GameFontHighlightSmall", 18, -136, 518)
         source:SetTextColor(.72,.76,.83)
@@ -387,9 +389,9 @@ function navigation.setup(spots, ui, actions)
         local itemName = label(materialCard,"GameFontHighlight",54,-9,285)
         itemName:SetMaxLines(1)
         itemName:SetTextColor(.63,.95,.83)
-        label(materialCard,"GameFontHighlightSmall",54,-31,282):SetText("Último escaneo de AH y rutas del material")
+        label(materialCard,"GameFontHighlightSmall",54,-31,282):SetText(L("Último escaneo de AH y rutas del material"))
         local material
-        button(materialCard,"Abrir en Materiales",155,349,15,function()
+        button(materialCard,L("Abrir en Materiales"),155,349,15,function()
             if not material or not actions.materials then return end
             top:Hide()
             actions.materials(tostring(material[1]), nil, function() showTop(nil,true) end)
@@ -408,7 +410,7 @@ function navigation.setup(spots, ui, actions)
             page = math.min(page, pages)
             prev:SetEnabled(page > 1)
             nextPage:SetEnabled(page < pages)
-            footer:SetText(#results > 0 and ("%d / %d · %d rutas · %d con oro/h"):format(page,pages,#results,ranked) or "")
+            footer:SetText(#results > 0 and L("%d / %d · %d rutas · %d con oro/h"):format(page,pages,#results,ranked) or "")
             for i, row in ipairs(rows) do
                 local active = row.entry and row.showLoot and hover.owns(row)
                 if row.entry then hover.hide(row) end
@@ -438,30 +440,30 @@ function navigation.setup(spots, ui, actions)
                     if entry.total then
                         local enemies = entry.enemies
                         local range = enemies and enemies.min and enemies.max and (enemies.min == enemies.max and tostring(enemies.max)
-                            or ("%d–%d"):format(enemies.min, enemies.max)) or "sin confirmar"
-                        local flags = entry.crowded and "Concurrido · " or entry.difficulty and "Exigente · " or ""
-                        local profession = entry.professionUnknown and " · Profesión pendiente"
-                            or entry.requirement and " · Profesión" or ""
+                            or ("%d–%d"):format(enemies.min, enemies.max)) or L("sin confirmar")
+                        local flags = entry.crowded and L("Concurrido · ") or entry.difficulty and L("Exigente · ") or ""
+                        local profession = entry.professionUnknown and L(" · Profesión pendiente")
+                            or entry.requirement and L(" · Profesión") or ""
                         local basis
                         if entry.personal then
-                            basis = ("%s · %.1f min"):format(entry.preliminary and "Tu dato preliminar" or "Tu historial",
+                            basis = ("%s · %.1f min"):format(entry.preliminary and L("Tu dato preliminar") or L("Tu historial"),
                                 entry.personalSeconds / 60)
                         else
-                            local sample = entry.unverified and (entry.classic and "Classic sin muestra" or "Sin muestra")
-                                or entry.sample < 30 and "Muestra pequeña" or "Estimación"
-                            local partial = entry.value and entry.value.missing > 0 and " · Parcial" or ""
+                            local sample = entry.unverified and (entry.classic and L("Classic sin muestra") or L("Sin muestra"))
+                                or entry.sample < 30 and L("Muestra pequeña") or L("Estimación")
+                            local partial = entry.value and entry.value.missing > 0 and L(" · Parcial") or ""
                             basis = ("%s · %.0f %s/h%s"):format(sample, entry.pace,
-                                entry.value.model.skinning and "desuellos" or "bajas", partial)
+                                entry.value.model.skinning and L("desuellos") or L("bajas"), partial)
                         end
                         row.number:SetText(tostring(rank))
-                        row.sub:SetText(("Nv. %s · %s%s"):format(range, entry.spot.zone, profession))
+                        row.sub:SetText(L("Nv. %s · %s%s"):format(range, entry.spot.zone, profession))
                         row.combat:SetText(flags .. basis)
-                        row.amount:SetText((entry.personal and "" or "~") .. (("%.2f oro/h"):format(entry.total):gsub("%.", ",")))
+                        row.amount:SetText((entry.personal and "" or "~") .. (L("%.2f oro/h"):format(entry.total):gsub("%.", addon.english and "." or ",")))
                     else
                         row.number:SetText("—")
                         row.sub:SetText(entry.spot.zone)
                         row.combat:SetText(entry.reason)
-                        row.amount:SetText("Sin oro/h")
+                        row.amount:SetText(L("Sin oro/h"))
                     end
                 end
             end
@@ -473,7 +475,7 @@ function navigation.setup(spots, ui, actions)
             widget:SetPoint("TOPLEFT",x,-y)
             return widget
         end
-        local clearSearch = headerButton("Limpiar", 82, 454, 66, function()
+        local clearSearch = headerButton(L("Limpiar"), 82, 454, 66, function()
             searchBox:SetText("")
             searchBox:SetFocus()
         end)
@@ -483,7 +485,7 @@ function navigation.setup(spots, ui, actions)
             material = actions.materials and addon.materialsUI.resolveMaterial(query) or nil
             materialCard:SetShown(material ~= nil)
             if material then
-                itemName:SetText(material[2] .. " · " .. material[4])
+                itemName:SetText(addon.materials.name(material[1]) .. " · " .. L(material[4]))
                 materialIcon:SetTexture(addon.materialsUI.materialTexture(material))
             end
             local expanded = material ~= nil
@@ -504,10 +506,10 @@ function navigation.setup(spots, ui, actions)
             results, ranked, hasTerms = navigation.filterTop(allResults, query, ratedOnly)
             placeholder:SetShown(query == "")
             clearSearch:SetEnabled(query ~= "")
-            empty:SetText(material and ("No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales.")
-                or hasTerms and "No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro."
-                or ratedOnly and "No hay rutas con oro/h.\nDesactiva el filtro para ver las demás."
-                or "No hay farmeos en solitario con estos requisitos.\nPrueba otro nivel o incluye profesiones.")
+            empty:SetText(material and (L("No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales."))
+                or hasTerms and L("No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro.")
+                or ratedOnly and L("No hay rutas con oro/h.\nDesactiva el filtro para ver las demás.")
+                or L("No hay farmeos en solitario con estos requisitos.\nPrueba otro nivel o incluye profesiones."))
             empty:SetShown(#results == 0)
             render()
         end
@@ -520,8 +522,8 @@ function navigation.setup(spots, ui, actions)
                 market.estimate, sessions, character, actions.personalRate, includeProfessions,
                 actions.isCrowded, actions.professionStatus)
             marketRevision, sessionRevision = market.revision, currentSessionRevision
-            source:SetText((market.auctionatorAvailable() and "Auctionator neto" or "Precio de vendedor")
-                .. "   ·   Orden por confianza y oro/h   ·   ~ Estimación")
+            source:SetText((market.auctionatorAvailable() and L("Auctionator neto") or L("Precio de vendedor"))
+                .. L("   ·   Orden por confianza y oro/h   ·   ~ Estimación"))
             refilter()
         end
         refreshTop = refresh
@@ -543,36 +545,36 @@ function navigation.setup(spots, ui, actions)
             end
             levelBox:ClearFocus()
         end
-        headerButton("Aplicar", 66, 123, 97, applyLevel)
-        headerButton("Mi nivel", 72, 195, 97, function()
+        headerButton(L("Aplicar"), 66, 123, 97, applyLevel)
+        headerButton(L("Mi nivel"), 72, 195, 97, function()
             followPlayer = true
             levelBox:ClearFocus()
             setLevel(playerLevel())
         end)
         local professionButton
-        professionButton = headerButton("Prof.: No", 92, 278, 97, function()
+        professionButton = headerButton(L("Prof.: No"), 92, 278, 97, function()
             includeProfessions = not includeProfessions
-            professionButton:SetText(includeProfessions and "Prof.: Sí" or "Prof.: No")
+            professionButton:SetText(includeProfessions and L("Prof.: Sí") or L("Prof.: No"))
             page = 1; refresh()
         end)
-        levelBox:SetScript("OnEnterPressed", guard("Nivel de Top farmeos", applyLevel))
+        levelBox:SetScript("OnEnterPressed", guard(L("Nivel de Top farmeos"), applyLevel))
         levelBox:SetScript("OnEscapePressed", function(box)
             box:SetText(tostring(level))
             box:ClearFocus()
         end)
         local ratedButton
-        ratedButton = headerButton("Solo con oro/h: No", 155, 381, 97, function()
+        ratedButton = headerButton(L("Solo con oro/h: No"), 155, 381, 97, function()
             ratedOnly, page = not ratedOnly, 1
-            ratedButton:SetText(ratedOnly and "Solo con oro/h: Sí" or "Solo con oro/h: No")
+            ratedButton:SetText(ratedOnly and L("Solo con oro/h: Sí") or L("Solo con oro/h: No"))
             refilter()
         end)
-        searchBox:SetScript("OnTextChanged", guard("Buscar en Top", function()
+        searchBox:SetScript("OnTextChanged", guard(L("Buscar en Top"), function()
             page = 1; refilter()
         end))
         searchBox:SetScript("OnEnterPressed", function(box) box:ClearFocus() end)
         searchBox:SetScript("OnEscapePressed", function(box) box:ClearFocus() end)
-        prev = button(top, "Anterior", 92, 18, 14, function() page = page - 1; render() end)
-        nextPage = button(top, "Siguiente", 92, 444, 14, function() page = page + 1; render() end)
+        prev = button(top, L("Anterior"), 92, 18, 14, function() page = page - 1; render() end)
+        nextPage = button(top, L("Siguiente"), 92, 444, 14, function() page = page + 1; render() end)
 
         for i = 1, pageSize do
             local row = CreateFrame("Button", nil, top)
@@ -597,7 +599,7 @@ function navigation.setup(spots, ui, actions)
             row.combat:SetMaxLines(1)
             row.amount = label(row, "GameFontNormal", 371, -7, 136)
             row.amount:SetJustifyH("RIGHT")
-            row.showLoot = guard("Detalle de Top farmeos", function()
+            row.showLoot = guard(L("Detalle de Top farmeos"), function()
                 if not row.entry then return end
                 local _, measured = actions.rate(row.entry.spot)
                 hover.show(row, row.entry.spot, row.entry.areaIndex, measured, false, row.entry)
@@ -619,9 +621,9 @@ function navigation.setup(spots, ui, actions)
             local function openHUD()
                 if row.entry and actions.select(row.entry.index, row.entry.areaIndex) ~= false then top:Hide() end
             end
-            row.mapButton = button(row, "Mapa", 60, 373, 5, mapRoute)
-            row.hudButton = button(row, "Abrir HUD", 70, 437, 5, openHUD)
-            row:SetScript("OnClick", guard("Abrir farmeo", function(_, mouseButton)
+            row.mapButton = button(row, L("Mapa"), 60, 373, 5, mapRoute)
+            row.hudButton = button(row, L("Abrir HUD"), 70, 437, 5, openHUD)
+            row:SetScript("OnClick", guard(L("Abrir farmeo"), function(_, mouseButton)
                 if mouseButton == "LeftButton" then mapRoute()
                 elseif mouseButton == "RightButton" then openHUD() end
             end))
@@ -629,7 +631,7 @@ function navigation.setup(spots, ui, actions)
         end
 
         local elapsed = 0
-        top:SetScript("OnUpdate", guard("Actualizar Top farmeos", function(_, delta)
+        top:SetScript("OnUpdate", guard(L("Actualizar Top farmeos"), function(_, delta)
             elapsed = elapsed + delta
             if elapsed < .35 then return end
             elapsed = 0
@@ -646,7 +648,7 @@ function navigation.setup(spots, ui, actions)
             searchBox:ClearFocus()
             for _, row in ipairs(rows) do hover.hide(row) end
         end)
-        top:SetScript("OnShow", guard("Abrir Top farmeos", function()
+        top:SetScript("OnShow", guard(L("Abrir Top farmeos"), function()
             if resumeTop then
                 resumeTop = nil
                 refresh()
@@ -688,20 +690,20 @@ function navigation.setup(spots, ui, actions)
             help:SetBackdropColor(.045, .055, .073, .98)
             help:SetBackdropBorderColor(.29, .34, .43)
             badge(help, "compass", "INV_Misc_Map_01", 16, 10, 30)
-            label(help, "GameFontNormalLarge", 56, -16, 292):SetText("Cómo empezar")
+            label(help, "GameFontNormalLarge", 56, -16, 292):SetText(L("Cómo empezar"))
             local close = CreateFrame("Button", nil, help, "UIPanelCloseButton")
             close:SetPoint("TOPRIGHT", -4, -4)
             local intro = label(help, "GameFontHighlight", 16, -50, 358)
-            intro:SetText("Encuentra un lugar adecuado, revisa el mapa y mide el botín real de tu personaje.")
+            intro:SetText(L("Encuentra un lugar adecuado, revisa el mapa y mide el botín real de tu personaje."))
             intro:SetSpacing(3)
             local steps = label(help, "GameFontHighlightSmall", 16, -93, 358)
-            steps:SetText("|cffffd15c1. Elige|r  Abre Top farmeos para ver opciones acordes a tu nivel.\n\n"
-                .. "|cffffd15c2. Llega|r  Usa Mapa para ver la zona o Abrir HUD para preparar el farmeo.\n\n"
-                .. "|cffffd15c3. Mide|r  En el HUD, pulsa Iniciar antes de farmear. El botín propio y las monedas se registran automáticamente.\n\n"
-                .. "|cffffd15c4. Compara|r  Detén la sesión para guardar el resultado. Auctionator aporta cotizaciones recientes; sin precio disponible se usa el valor de vendedor.")
+            steps:SetText(L("|cffffd15c1. Elige|r  Abre Top farmeos para ver opciones acordes a tu nivel.\n\n")
+                .. L("|cffffd15c2. Llega|r  Usa Mapa para ver la zona o Abrir HUD para preparar el farmeo.\n\n")
+                .. L("|cffffd15c3. Mide|r  En el HUD, pulsa Iniciar antes de farmear. El botín propio y las monedas se registran automáticamente.\n\n")
+                .. L("|cffffd15c4. Compara|r  Detén la sesión para guardar el resultado. Auctionator aporta cotizaciones recientes; sin precio disponible se usa el valor de vendedor."))
             steps:SetSpacing(2)
-            button(help, "Top farmeos", 112, 16, 14, showTop)
-            button(help, "Cerrar", 82, 290, 14, function() help:Hide() end)
+            button(help, L("Top farmeos"), 112, 16, 14, showTop)
+            button(help, L("Cerrar"), 82, 290, 14, function() help:Hide() end)
         end
         help:Show()
     end
@@ -718,8 +720,8 @@ function navigation.setup(spots, ui, actions)
             journal:SetClampedToScreen(true)
             if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = journal:GetName() end
             badge(journal, "journal", "INV_Misc_Book_09", 16, 9, 27)
-            label(journal, "GameFontNormalLarge", 52, -13, 310):SetText("Historial de farmeo")
-            label(journal, "GameFontHighlightSmall", 391, -17, 124):SetText("Total al terminar")
+            label(journal, "GameFontNormalLarge", 52, -13, 310):SetText(L("Historial de farmeo"))
+            label(journal, "GameFontHighlightSmall", 391, -17, 124):SetText(L("Total al terminar"))
             accent(journal, 16, 40, 518, 1, .21, .27, .35)
             local close = CreateFrame("Button", nil, journal, "UIPanelCloseButton")
             close:SetPoint("TOPRIGHT", -4, -4)
@@ -735,7 +737,7 @@ function navigation.setup(spots, ui, actions)
             receipt:SetMaxLines(1)
             local amounts = {}
             local metricIcons = {"coin", "vendor", "auction"}
-            for i, caption in ipairs({"Monedas", "Vendedor", "Subasta neta"}) do
+            for i, caption in ipairs({L("Monedas"), L("Vendedor"), L("Subasta neta")}) do
                 local x = 24 + (i - 1) * 168
                 badge(journal, metricIcons[i], "INV_Misc_Coin_01", x, 342, 15)
                 local heading = label(journal, "GameFontHighlightSmall", x + 20, -344, 138)
@@ -755,13 +757,13 @@ function navigation.setup(spots, ui, actions)
             local calibration = label(journal, "GameFontHighlightSmall", 24, -528, 500)
             calibration:SetMaxLines(1)
             local selectedRow, selectedSpot, selectedMaterial
-            local backButton = button(journal,"Volver a Materiales",164,158,16,function()
+            local backButton = button(journal,L("Volver a Materiales"),164,158,16,function()
                 if selectedMaterial and selectedRow and actions.materials then
                     journal:Hide()
                     actions.materials(tostring(selectedMaterial), selectedRow.record.spotID)
                 end
             end)
-            local mapButton = button(journal,"Ver en el mapa",126,24,16,function()
+            local mapButton = button(journal,L("Ver en el mapa"),126,24,16,function()
                 if selectedSpot and actions.map then
                     journal:Hide()
                     actions.map(selectedSpot)
@@ -786,47 +788,47 @@ function navigation.setup(spots, ui, actions)
                 end
                 mapButton:SetShown(selectedSpot ~= nil and actions.map ~= nil)
                 if not record then
-                    detailTitle:SetText("Resultado de la sesión")
+                    detailTitle:SetText(L("Resultado de la sesión"))
                     receipt:SetText("")
                     for _, value in ipairs(amounts) do value:SetText("—") end
                     timing:SetText(""); goal:SetText("")
-                    detail:SetText("Todavía no hay sesiones guardadas.")
+                    detail:SetText(L("Todavía no hay sesiones guardadas."))
                     return
                 end
                 local entry, lines = record.entry, {}
                 local summary = addon.session.recap(entry)
-                local function amount(coins) return coins and journalMoney(coins) or "n/d" end
+                local function amount(coins) return coins and journalMoney(coins) or L("n/d") end
                 detailTitle:SetText(row.spotName)
                 receipt:SetText("~ " .. amount(summary.total))
                 amounts[1]:SetText(amount(summary.coins))
                 amounts[2]:SetText(amount(summary.vendor))
                 amounts[3]:SetText(amount(summary.auction))
                 local active = math.floor(summary.seconds or 0)
-                local rateNote = summary.goldPerHour and ("%.2f oro/h estimado%s"):format(
-                    summary.goldPerHour, summary.preliminary and " (preliminar)" or "")
-                    or active < 60 and "Muestra corta: sin oro/h" or "Sin oro/h"
-                timing:SetText(("%d:%02d activos  ·  %s%s"):format(math.floor(active/60),active%60,rateNote,
-                    summary.partial and "  ·  Registro parcial" or ""))
+                local rateNote = summary.goldPerHour and L("%.2f oro/h estimado%s"):format(
+                    summary.goldPerHour, summary.preliminary and L(" (preliminar)") or "")
+                    or active < 60 and L("Muestra corta: sin oro/h") or L("Sin oro/h")
+                timing:SetText(L("%d:%02d activos  ·  %s%s"):format(math.floor(active/60),active%60,rateNote,
+                    summary.partial and L("  ·  Registro parcial") or ""))
                 local g = summary.goal
                 if not g then
-                    goal:SetText("Botín de mayor valor")
+                    goal:SetText(L("Botín de mayor valor"))
                 elseif g.kind=="gold" then
-                    goal:SetText(("Meta guardada: %.1f / %.1f oro estimado"):format(g.count/10000,g.target/10000))
+                    goal:SetText(L("Meta guardada: %.1f / %.1f oro estimado"):format(g.count/10000,g.target/10000))
                 else
-                    goal:SetText(("Meta guardada: %d / %d %s"):format(g.count,g.target,
-                        type(g.name)=="string" and g.name or addon.materials.name(g.itemID) or ("Objeto "..g.itemID)))
+                    goal:SetText(L("Meta guardada: %d / %d %s"):format(g.count,g.target,
+                        addon.materials.name(g.itemID) or addon.lootNames and addon.lootNames.name(g.itemID) or type(g.name)=="string" and g.name or (L("Objeto ")..g.itemID)))
                 end
                 local loot = journalLoot(entry)
-                if #loot == 0 then lines[1] = "Sin detalle de objetos para esta sesión." end
+                if #loot == 0 then lines[1] = L("Sin detalle de objetos para esta sesión.") end
                 for i = 1, math.min(3, #loot) do
                     local item = loot[i]
-                    local source = item.source == "Auctionator" and "  |cff83e2cdSubasta neta|r"
-                        or item.source == "vendedor" and "  |cffb8cce2Vendedor|r" or ""
+                    local source = item.source == "Auctionator" and L("  |cff83e2cdSubasta neta|r")
+                        or item.source == "vendedor" and L("  |cffb8cce2Vendedor|r") or ""
                     local value = item.value > 0 and (journalMoney(item.value) .. source)
-                        or item.source == "sin venta" and "sin venta" or "sin valorar"
+                        or item.source == "sin venta" and L("sin venta") or L("sin valorar")
                     lines[#lines + 1] = ("%d × %s · %s"):format(item.quantity, item.name, value)
                 end
-                if #loot > 3 then lines[#lines + 1] = #loot == 4 and "Y 1 tipo más" or ("Y %d tipos más"):format(#loot - 3) end
+                if #loot > 3 then lines[#lines + 1] = #loot == 4 and L("Y 1 tipo más") or L("Y %d tipos más"):format(#loot - 3) end
                 detail:SetText(table.concat(lines, "\n"))
             end
             local rows = {}
@@ -848,10 +850,10 @@ function navigation.setup(spots, ui, actions)
                 row.sum = label(row, "GameFontNormal", 360, -9, 146)
                 row.sum:SetJustifyH("RIGHT")
                 row.sum:SetMaxLines(1)
-                row:SetScript("OnClick", guard("Ver botín de sesión", showLoot))
+                row:SetScript("OnClick", guard(L("Ver botín de sesión"), showLoot))
                 rows[i] = row
             end
-            renderJournal = guard("Historial", function()
+            renderJournal = guard(L("Historial"), function()
                 local history = actions.history and actions.history() or {}
                 local selectedIndex=1
                 if preferredResult then
@@ -877,14 +879,14 @@ function navigation.setup(spots, ui, actions)
                         end
                         local summary = addon.session.recap(entry)
                         local seconds = math.floor(summary.seconds or 0)
-                        local pace = summary.goldPerHour and ("%.2f oro/h%s"):format(summary.goldPerHour,
-                            summary.preliminary and " (preliminar)" or "") or "sin oro/h"
-                        local dateText = entry.capturedAt and type(date)=="function" and date("%d/%m %H:%M", entry.capturedAt) or "Fecha n/d"
+                        local pace = summary.goldPerHour and L("%.2f oro/h%s"):format(summary.goldPerHour,
+                            summary.preliminary and L(" (preliminar)") or "") or L("sin oro/h")
+                        local dateText = entry.capturedAt and type(date)=="function" and date("%d/%m %H:%M", entry.capturedAt) or L("Fecha n/d")
                         row.text:SetText(("|cffffd15c%s|r   %s"):format(dateText, row.spotName))
-                        row.meta:SetText(("Nv. %s · %d:%02d · %s%s%s"):format(entry.level or "?", math.floor(seconds / 60),
-                            seconds % 60, pace, (entry.deaths or 0) > 0 and (" · Muertes " .. entry.deaths) or "",
-                            summary.partial and " · Parcial" or ""))
-                        row.sum:SetText(summary.total and ("~ " .. journalMoney(summary.total)) or "Sin total")
+                        row.meta:SetText(L("Nv. %s · %d:%02d · %s%s%s"):format(entry.level or "?", math.floor(seconds / 60),
+                            seconds % 60, pace, (entry.deaths or 0) > 0 and (L(" · Muertes ") .. entry.deaths) or "",
+                            summary.partial and L(" · Parcial") or ""))
+                        row.sum:SetText(summary.total and ("~ " .. journalMoney(summary.total)) or L("Sin total"))
                     end
                     row:SetShown(record ~= nil)
                 end
@@ -898,6 +900,68 @@ function navigation.setup(spots, ui, actions)
         local scale = math.min(1, (UIParent:GetWidth() - 16) / 550, (UIParent:GetHeight() - 16) / 602)
         if scale > 0 then journal:SetScale(scale) end
         if journal:IsShown() then renderJournal() else journal:Show() end
+    end
+
+    local settings, refreshSettings
+    local function buildSettings()
+        settings = panel(UIParent, 424, 218, "TuFarmeoForeverSettings")
+        settings:SetFrameStrata("DIALOG")
+        settings:SetPoint("CENTER")
+        settings:EnableMouse(true)
+        settings:SetClampedToScreen(true)
+        if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = settings:GetName() end
+        local close = CreateFrame("Button", nil, settings, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", -5, -4)
+        close:SetScript("OnClick", function() settings:Hide() end)
+        badge(settings, "settings", "INV_Misc_Gear_01", 18, 12, 26)
+        label(settings, "GameFontNormalLarge", 52, -16, 240):SetText(L("Ajustes"))
+        label(settings, "GameFontHighlight", 22, -55, 380):SetText(L("Elige el idioma del addon."))
+        local note = label(settings, "GameFontHighlightSmall", 22, -128, 380)
+        local selected, apply
+        local choices, indicators = {}, {}
+        local function selectLanguage(key)
+            selected = key
+            for id, choice in pairs(choices) do
+                if id == key then choice:Disable() else choice:Enable() end
+                indicators[id]:SetShown(id == key)
+            end
+            if key == addon.language then apply:Disable() else apply:Enable() end
+            note:SetText(L("La interfaz se recargará para aplicar el cambio."))
+        end
+        local auto = L("Automático") .. " (" .. (addon.clientLanguage == "es" and "Español" or "English") .. ")"
+        for _, option in ipairs({{"auto", auto, 168, 22}, {"es", "Español", 98, 198}, {"en", "English", 98, 304}}) do
+            local key = option[1]
+            local indicator = settings:CreateTexture(nil, "ARTWORK")
+            indicator:SetPoint("BOTTOMLEFT", option[4] + 5, 107)
+            indicator:SetSize(option[3] - 10, 2)
+            indicator:SetColorTexture(.33, .91, .78, 1)
+            indicators[key] = indicator
+            choices[key] = button(settings, option[2], option[3], option[4], 111, function() selectLanguage(key) end)
+        end
+        apply = button(settings, L("Aplicar y recargar"), 184, 120, 22, function()
+            if selected == addon.language then return end
+            if InCombatLockdown and InCombatLockdown() then
+                note:SetText(L("Espera a salir de combate."))
+                return
+            end
+            TuFarmeoForeverDB.language = selected
+            note:SetText(L("Cambio guardado. Usa /reload."))
+            local reload = ReloadUI or C_UI and C_UI.Reload
+            if reload then reload() end
+        end)
+        refreshSettings = function() selectLanguage(addon.language) end
+    end
+
+    function addon.openSettings()
+        if menu then menu:Hide() end
+        if top then top:Hide() end
+        if help then help:Hide() end
+        if journal then journal:Hide() end
+        if actions.closeMaterials then actions.closeMaterials() end
+        actions.closeSearch()
+        if not settings then buildSettings() end
+        refreshSettings()
+        settings:Show()
     end
 
     local function addMinimapButton()
@@ -936,10 +1000,25 @@ function navigation.setup(spots, ui, actions)
         local close = CreateFrame("Button", nil, menu, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT",-7,-7)
         close:SetScript("OnClick",function() menu:Hide() end)
+        local gear = CreateFrame("Button", "TuFarmeoForeverSettingsButton", menu)
+        gear:SetSize(26, 26)
+        gear:SetPoint("TOPRIGHT", -41, -9)
+        badge(gear, "settings", "INV_Misc_Gear_01", 0, 0, 26)
+        gear:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
+        gear:SetScript("OnClick", guard(L("Ajustes"), addon.openSettings))
+        gear:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText(L("Ajustes") .. " · " .. L("Idioma"))
+            GameTooltip:Show()
+        end)
+        gear:SetScript("OnLeave", function(self)
+            if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        end)
         badge(menu, "compass", "INV_Misc_Map_01", 20, 12, 41)
         label(menu,"GameFontNormalLarge",73,-15,335):SetText("Tu Farmeo Forever")
         local intro = label(menu,"GameFontHighlightSmall",73,-39,350)
-        intro:SetText("Encuentra tu próxima ruta o retoma tu sesión.")
+        intro:SetText(L("Encuentra tu próxima ruta o retoma tu sesión."))
         intro:SetTextColor(.72,.77,.85)
         local divider = menu:CreateTexture(nil,"ARTWORK")
         divider:SetPoint("TOPLEFT",20,-64)
@@ -947,12 +1026,12 @@ function navigation.setup(spots, ui, actions)
         divider:SetColorTexture(.21,.27,.35,1)
         local refreshSessionCard
         local entries = {
-            {"Top farmeos", "Combate según tu nivel y oro por hora", showTop, "top", "Ability_DualWield"},
-            {"Abrir HUD", "", actions.session, "coin", "INV_Misc_Coin_01"},
-            {"Buscar farmeos", "Zonas, enemigos y botín", actions.search, "search", "INV_Misc_Map_01"},
-            {"Materiales", "Rutas y precios de subasta", actions.materials, "ore", "INV_Misc_Bag_10"},
-            {"Historial", "Resultados y botín de cada sesión", showJournal, "journal", "INV_Misc_Book_09"},
-            {"Cómo empezar", "Aprende a elegir y medir una ruta", showHelp, "compass", "INV_Misc_Map_01"},
+            {L("Top farmeos"), L("Combate según tu nivel y oro por hora"), showTop, "top", "Ability_DualWield"},
+            {L("Abrir HUD"), "", actions.session, "coin", "INV_Misc_Coin_01"},
+            {L("Buscar farmeos"), L("Zonas, enemigos y botín"), actions.search, "search", "INV_Misc_Map_01"},
+            {L("Materiales"), L("Rutas y precios de subasta"), actions.materials, "ore", "INV_Misc_Bag_10"},
+            {L("Historial"), L("Resultados y botín de cada sesión"), showJournal, "journal", "INV_Misc_Book_09"},
+            {L("Cómo empezar"), L("Aprende a elegir y medir una ruta"), showHelp, "compass", "INV_Misc_Map_01"},
         }
         for i, entry in ipairs(entries) do
             local card = CreateFrame("Button", nil, menu)
@@ -982,22 +1061,22 @@ function navigation.setup(spots, ui, actions)
                 desc:SetMaxLines(1)
                 route:SetMaxLines(1)
                 if route.SetWordWrap then route:SetWordWrap(false) end
-                local reasons = {manual="manual", ["gestión"]="servicios", ausencia="ausencia", zona="fuera de zona"}
+                local reasons = {manual="manual", ["gestión"]="servicios", ausencia="ausencia", zona=L("fuera de zona")}
                 refreshSessionCard = function()
                     local name, running, paused, reason = actions.sessionStatus()
-                    title:SetText(running and "Volver al HUD" or "Abrir HUD")
+                    title:SetText(running and L("Volver al HUD") or L("Abrir HUD"))
                     route:SetText(name or "")
                     route:SetTextColor(.73,.79,.87)
                     if paused then
-                        desc:SetText(reasons[reason] and ("En pausa · " .. reasons[reason]) or "En pausa")
+                        desc:SetText(reasons[reason] and (L("En pausa · ") .. L(reasons[reason])) or L("En pausa"))
                         desc:SetTextColor(1,.77,.44)
                         accent:SetColorTexture(1,.72,.30,1)
                     elseif running then
-                        desc:SetText("En curso")
+                        desc:SetText(L("En curso"))
                         desc:SetTextColor(.61,.92,.77)
                         accent:SetColorTexture(.38,.85,.65,1)
                     else
-                        desc:SetText("Sin sesión · ruta seleccionada")
+                        desc:SetText(L("Sin sesión · ruta seleccionada"))
                         desc:SetTextColor(.73,.79,.87)
                         accent:SetColorTexture(.37,.45,.55,1)
                     end
@@ -1014,6 +1093,7 @@ function navigation.setup(spots, ui, actions)
             if menu:IsVisible() then refreshSessionCard() end
         end)
         local function openMenu()
+            if settings then settings:Hide() end
             if GameTooltip and GameTooltip:IsOwned(minimapButton) then GameTooltip:Hide() end
 
             if top then top:Hide() end
@@ -1026,14 +1106,14 @@ function navigation.setup(spots, ui, actions)
             menu:Show()
         end
         addon.openMenu = openMenu
-        minimapButton:SetScript("OnClick", guard("Menú del minimapa", function()
+        minimapButton:SetScript("OnClick", guard(L("Menú del minimapa"), function()
             if menu:IsShown() then menu:Hide() else openMenu() end
         end))
         minimapButton:SetScript("OnEnter", function(self)
             if menu:IsShown() or not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:SetText("Tu Farmeo Forever", 1, .78, .42)
-            GameTooltip:AddLine("Clic para abrir el panel principal", .84, .82, .77)
+            GameTooltip:AddLine(L("Clic para abrir el panel principal"), .84, .82, .77)
             GameTooltip:Show()
         end)
         minimapButton:SetScript("OnLeave", function(self)

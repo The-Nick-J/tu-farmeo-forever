@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local materials, market = addon.materials, addon.market
 local ui = {}
 addon.materialsUI = ui
@@ -62,21 +63,20 @@ function ui.resolveMaterial(query)
 end
 
 local function money(copper)
-    if not copper then return "—" end
-    return ("%d o %02d p %02d c"):format(math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100)
+    return addon.money(copper, 12, false)
 end
 
 local function unitPrice(quote, detail)
-    if quote.status == "unavailable" then return "Sin Auctionator" end
-    if quote.status == "missing" then return "Sin datos del escaneo" end
+    if quote.status == "unavailable" then return L("Sin Auctionator") end
+    if quote.status == "missing" then return L("Sin datos del escaneo") end
     local base = money(quote.unit)
     if not detail then
-        return base .. (quote.status == "stale" and " · Antiguo"
-            or quote.status == "unknownAge" and " · Sin fecha" or "")
+        return base .. (quote.status == "stale" and L(" · Antiguo")
+            or quote.status == "unknownAge" and L(" · Sin fecha") or "")
     end
-    if quote.status == "unknownAge" then return base .. " / u · antigüedad desconocida" end
-    if quote.age == 0 then return base .. " / u · escaneo de hoy" end
-    return base .. (" / u · hace %d d%s"):format(math.floor(quote.age), quote.status == "stale" and " (antiguo)" or "")
+    if quote.status == "unknownAge" then return base .. L(" / u · antigüedad desconocida") end
+    if quote.age == 0 then return base .. L(" / u · escaneo de hoy") end
+    return base .. L(" / u · hace %d d%s"):format(math.floor(quote.age), quote.status == "stale" and L(" (antiguo)") or "")
 end
 
 local sources = {
@@ -89,17 +89,17 @@ local sources = {
 }
 local pageSize, panelHeight = 6, 569
 local function minutesText(n)
-    if n >= 6000 then return "más de 99 h" end
+    if n >= 6000 then return L("más de 99 h") end
     if n >= 60 then return ("%d h %02d min"):format(math.floor(n/60), n%60) end
     return n .. " min"
 end
 local function planLabel(row, quantity)
     local data = materials.planTime(row, quantity)
     if not data then return "" end
-    if not data.minutes then return "Meta: >1 vuelta (20 min)" end
-    if data.outside then return ("Meta: ~%d a >20 min"):format(data.minutes) end
-    if data.slow and data.slow > data.minutes then return ("Meta: ~%d–%d min activos"):format(data.minutes,data.slow) end
-    return "Meta: ~" .. minutesText(data.minutes) .. " activos"
+    if not data.minutes then return L("Meta: >1 vuelta (20 min)") end
+    if data.outside then return L("Meta: ~%d a >20 min"):format(data.minutes) end
+    if data.slow and data.slow > data.minutes then return L("Meta: ~%d–%d min activos"):format(data.minutes,data.slow) end
+    return L("Meta: ~") .. minutesText(data.minutes) .. L(" activos")
 end
 
 function ui.setup(spots, widgets, actions)
@@ -110,8 +110,8 @@ function ui.setup(spots, widgets, actions)
     local useBags, returnSpot, returnItem = false, nil, nil
     for _, item in ipairs(materials.catalog) do
         local winter = materials.winter[item[1]]
-        local tags = winter and (" navidad festival de invierno winter veil " .. winter.words) or ""
-        indexByItem[item[1]] = normalize(table.concat(item, " ") .. tags)
+        local tags = winter and (" navidad festival de invierno winter veil christmas " .. winter.words) or ""
+        indexByItem[item[1]] = normalize(table.concat(item, " ") .. " " .. (addon.translateEnglish and addon.translateEnglish(item[4]) or "") .. tags)
     end
     local rows, cards = {}, {}
 
@@ -148,10 +148,10 @@ function ui.setup(spots, widgets, actions)
             return quote.status == "current" and normal or mute
         end
         addon.icon(frame, "ore", 18, 11, 22)
-        field(frame, "GameFontHighlightLarge", 48, 15, 200):SetText("Materiales")
+        field(frame, "GameFontHighlightLarge", 48, 15, 200):SetText(L("Materiales"))
         local subtitle = field(frame, "GameFontHighlightSmall", 18, 38, 488, mute)
         local returnToTop
-        local backToTop = button(frame, "Volver a Top", 106, 555, panelHeight - 48, function()
+        local backToTop = button(frame, L("Volver a Top"), 106, 555, panelHeight - 48, function()
             local resume = returnToTop
             if not resume then return end
             returnToTop = nil
@@ -168,7 +168,7 @@ function ui.setup(spots, widgets, actions)
         search:SetAutoFocus(false)
         search:SetMaxLetters(60)
         search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-        search:SetScript("OnArrowPressed", guard("Navegar materiales", function(_, key)
+        search:SetScript("OnArrowPressed", guard(L("Navegar materiales"), function(_, key)
             local delta = key == "UP" and -1 or key == "DOWN" and 1 or 0
             if #matches == 0 or delta == 0 then return end
             local current = 1
@@ -178,7 +178,7 @@ function ui.setup(spots, widgets, actions)
             refresh()
         end))
         local skipSearchChange
-        local winterButton = button(frame, "Festival de Invierno", 150, 270, panelHeight - 34, function()
+        local winterButton = button(frame, L("Festival de Invierno"), 150, 270, panelHeight - 34, function()
             group, page, returnSpot, returnItem = "Invierno", 1, nil, nil
             skipSearchChange = true
             search:SetText("")
@@ -188,8 +188,8 @@ function ui.setup(spots, widgets, actions)
         end)
         winterButton:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Festival de Invierno · 15 dic – 2 ene")
-            GameTooltip:AddLine("Huevo pequeño, sal de roca y bolas de nieve. Comprueba su valor con tu último escaneo.", .8, .88, .98, true)
+            GameTooltip:SetText(L("Festival de Invierno · 15 dic – 2 ene"))
+            GameTooltip:AddLine(L("Huevo pequeño, sal de roca y bolas de nieve. Comprueba su valor con tu último escaneo."), .8, .88, .98, true)
             GameTooltip:Show()
         end)
         winterButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -198,10 +198,10 @@ function ui.setup(spots, widgets, actions)
             search:SetFocus()
         end)
         local placeholder = field(frame, "GameFontHighlightSmall", 30, 82, 190, mute)
-        placeholder:SetText("Buscar: seda, torio, 4306…")
+        placeholder:SetText(L("Buscar: seda, torio, 4306…"))
         local filters = {}
-        local filterSpec = {{"Todo", false, 18, 46}, {"Telas", "Tela", 67, 44},
-            {"Mena", "Minería", 114, 44}, {"Hierbas", "Herboristería", 161, 54}, {"Cuero", "Desuello", 218, 49}}
+        local filterSpec = {{L("Todo"), false, 18, 46}, {L("Telas"), "Tela", 67, 44},
+            {L("Mena"), "Minería", 114, 44}, {L("Hierbas"), "Herboristería", 161, 54}, {L("Cuero"), "Desuello", 218, 49}}
         for i, option in ipairs(filterSpec) do
             local caption, key = option[1], option[2]
             filters[i] = button(frame, caption, option[4], option[3], 434, function()
@@ -212,8 +212,8 @@ function ui.setup(spots, widgets, actions)
         end
         local pager = field(frame, "GameFontHighlightSmall", 103, 414, 108, mute)
         pager:SetJustifyH("CENTER")
-        local previous = button(frame, "Anterior", 76, 18, 143, function() page = math.max(1, page - 1); refresh() end)
-        local following = button(frame, "Siguiente", 76, 190, 143, function() page = page + 1; refresh() end)
+        local previous = button(frame, L("Anterior"), 76, 18, 143, function() page = math.max(1, page - 1); refresh() end)
+        local following = button(frame, L("Siguiente"), 76, 190, 143, function() page = page + 1; refresh() end)
 
         for i = 1, pageSize do
             local row = CreateFrame("Button", nil, frame)
@@ -225,7 +225,7 @@ function ui.setup(spots, widgets, actions)
             row.icon:SetSize(24, 24); row.icon:SetPoint("LEFT", 7, 0); row.icon:SetTexCoord(.06, .94, .06, .94)
             row.name = field(row, "GameFontHighlight", 38, 5, 207)
             row.price = field(row, "GameFontHighlightSmall", 38, 20, 207, mute)
-            row:SetScript("OnClick", guard("Seleccionar material", function(self)
+            row:SetScript("OnClick", guard(L("Seleccionar material"), function(self)
                 if self.item then select = self.item[1]; refresh() end
             end))
             rows[i] = row
@@ -236,7 +236,7 @@ function ui.setup(spots, widgets, actions)
         local selectedName = field(frame, "GameFontHighlightLarge", 344, 73, 339)
         local selectedPrice = field(frame, "GameFontHighlightSmall", 344, 97, 340, gold)
         local quantityLabel = field(frame, "GameFontHighlightSmall", 297, 122, 62, mute)
-        quantityLabel:SetText("Cantidad")
+        quantityLabel:SetText(L("Cantidad"))
         local quantity = CreateFrame("EditBox", "TuFarmeoForeverMaterialsQuantity", frame, "InputBoxTemplate")
         quantity:SetPoint("TOPLEFT", 362, -114)
         quantity:SetSize(53, 26)
@@ -264,7 +264,7 @@ function ui.setup(spots, widgets, actions)
         local explanation = field(frame, "GameFontHighlightSmall", 297, 150, 387, mute)
         explanation:SetMaxLines(2)
         local modes = {}
-        local descriptors = {{"Solo nodos", false, 435, 85}, {"A pie", "foot", 524, 60}, {"Montura", "mounted", 588, 76}}
+        local descriptors = {{L("Solo nodos"), false, 435, 85}, {L("A pie"), "foot", 524, 60}, {L("Montura"), "mounted", 588, 76}}
         for i, descriptor in ipairs(descriptors) do
             local value = descriptor[2] or nil
             local choice = button(frame, descriptor[1], descriptor[4], descriptor[3], 535, function()
@@ -274,9 +274,9 @@ function ui.setup(spots, widgets, actions)
             modes[i] = {widget=choice, value=value}
         end
         local keyboardHint = field(frame, "GameFontHighlightSmall", 18, 444, 249, mute)
-        keyboardHint:SetText("↑ ↓ Elegir · Tab o Enter: cantidad")
+        keyboardHint:SetText(L("↑ ↓ Elegir · Tab o Enter: cantidad"))
         local noItem = field(frame, "GameFontHighlight", 18, 151, 245, mute)
-        noItem:SetText("Sin coincidencias.")
+        noItem:SetText(L("Sin coincidencias."))
         local usePlan
         for i = 1, 3 do
             local card = CreateFrame("Button", nil, frame)
@@ -292,71 +292,71 @@ function ui.setup(spots, widgets, actions)
             card.rhythm = field(card, "GameFontHighlightSmall", 10, 60, 368, gold)
             card.plan = field(card, "GameFontHighlightSmall", 10, 85, 163, gold)
             card.plan:SetMaxLines(1)
-            card.measure = button(card, "Medir", 62, 172, 4, function()
+            card.measure = button(card, L("Medir"), 62, 172, 4, function()
                 if card.route and actions.measure and actions.measure(card.route) then frame:Hide() end
             end)
-            card.usePlan = button(card, "Usar meta y medir", 137, 239, 4, function()
+            card.usePlan = button(card, L("Usar meta y medir"), 137, 239, 4, function()
                 if usePlan then usePlan(card) end
             end)
-            card:SetScript("OnEnter", guard("Detalle de ruta de material", function(self)
+            card:SetScript("OnEnter", guard(L("Detalle de ruta de material"), function(self)
                 local row = self.route
                 if not row or not GameTooltip then return end
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetText(row.spot.name)
                 if row.gathering and row.gathering.nodeLabel then
-                    GameTooltip:AddLine("Recolecta " .. row.gathering.nodeLabel .. "; este modelo no incluye otras plantas.", .78, .86, .93, true)
+                    GameTooltip:AddLine(L("Recolecta ") .. row.gathering.nodeLabel .. L("; este modelo no incluye otras plantas."), .78, .86, .93, true)
                 end
-                if row.source then GameTooltip:AddLine("Fuente: " .. row.source, .72, .78, .86, true) end
+                if row.source then GameTooltip:AddLine(L("Fuente: ") .. row.source, .72, .78, .86, true) end
                 if row.skinChance then
-                    GameTooltip:AddLine(("Cuero en %.1f %% de %d desuellos · %.2f u/desuello. No es botín al matar."):format(
+                    GameTooltip:AddLine(L("Cuero en %.1f %% de %d desuellos · %.2f u/desuello. No es botín al matar."):format(
                         100 * row.skinChance, row.skinSample, row.skinUnits), .78, .86, .93, true)
                 end
                 if row.hits then
-                    GameTooltip:AddLine(("El material salió en %d de %d cadáveres abiertos. El porcentaje de la ficha es por baja."):format(
+                    GameTooltip:AddLine(L("El material salió en %d de %d cadáveres abiertos. El porcentaje de la ficha es por baja."):format(
                         row.hits,row.opened), .78, .86, .93, true)
                     if row.hits < 10 then
-                        GameTooltip:AddLine("Pocos hallazgos para esta ruta; el resultado puede variar bastante.", .98, .76, .44, true)
+                        GameTooltip:AddLine(L("Pocos hallazgos para esta ruta; el resultado puede variar bastante."), .98, .76, .44, true)
                     end
                 elseif row.basis == "combat" then
-                    GameTooltip:AddLine("Esta fuente no desglosa cuántos cadáveres dieron el material.", .78, .86, .93, true)
+                    GameTooltip:AddLine(L("Esta fuente no desglosa cuántos cadáveres dieron el material."), .78, .86, .93, true)
                 end
-                if row.kills then GameTooltip:AddLine(("Ritmo modelado: %.0f bajas/h"):format(row.kills), .78, .86, .93) end
+                if row.kills then GameTooltip:AddLine(L("Ritmo modelado: %.0f bajas/h"):format(row.kills), .78, .86, .93) end
                 if row.count then
-                    GameTooltip:AddLine("Tu ritmo usa sesiones compatibles de los últimos 30 días; mide al menos 5 min activos por sesión.", .57, .8, .73, true)
+                    GameTooltip:AddLine(L("Tu ritmo usa sesiones compatibles de los últimos 30 días; mide al menos 5 min activos por sesión."), .57, .8, .73, true)
                 end
                 if row.mixLow then
-                    GameTooltip:AddLine(("Mezcla observada de enemigos: ~%.0f–%.0f u/h a ese ritmo."):format(row.mixLow,row.mixHigh),
+                    GameTooltip:AddLine(L("Mezcla observada de enemigos: ~%.0f–%.0f u/h a ese ritmo."):format(row.mixLow,row.mixHigh),
                         .78, .86, .93, true)
                 end
                 if row.basis == "nodeScenario" then
-                    GameTooltip:AddLine("Un recorrido de 20 min con puntos documentados, sin respawn. El mapa muestra el primer tramo, no terreno validado.", .78, .86, .93, true)
+                    GameTooltip:AddLine(L("Un recorrido de 20 min con puntos documentados, sin respawn. El mapa muestra el primer tramo, no terreno validado."), .78, .86, .93, true)
                 end
                 if row.spot.target then GameTooltip:AddLine(row.spot.target,.93,.93,.93,true) end
                 if row.point then
-                    GameTooltip:AddLine(("%s: %.0f, %.0f (aprox.)"):format(row.pointKind == "hotspot"
-                        and "Concentración de bajas observadas" or row.pointKind == "seasonal" and "Nieve de temporada"
-                        or "Inicio del circuito", row.point[1]*100, row.point[2]*100),
+                    GameTooltip:AddLine(L("%s: %.0f, %.0f (aprox.)"):format(row.pointKind == "hotspot"
+                        and L("Concentración de bajas observadas") or row.pointKind == "seasonal" and L("Nieve de temporada")
+                        or L("Inicio del circuito"), row.point[1]*100, row.point[2]*100),
                         .57,.8,.73,true)
                 end
                 if row.basis=="combat" then
-                    GameTooltip:AddLine("El puesto combina rendimiento y respaldo, no solo unidades por hora.", .78, .86, .93, true)
+                    GameTooltip:AddLine(L("El puesto combina rendimiento y respaldo, no solo unidades por hora."), .78, .86, .93, true)
                 end
-                GameTooltip:AddLine("Clic para abrir el mapa.",.57,.8,.73)
+                GameTooltip:AddLine(L("Clic para abrir el mapa."),.57,.8,.73)
                 GameTooltip:Show()
             end))
             card:SetScript("OnLeave", function(self)
                 if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
             end)
-            card:SetScript("OnClick", guard("Mapa de material", function(self)
+            card:SetScript("OnClick", guard(L("Mapa de material"), function(self)
                 if self.route then frame:Hide(); actions.map(self.route.spot, nil, self.route.point) end
             end))
             cards[i] = card
         end
         local footer = field(frame, "GameFontHighlightSmall", 297, 511, 390, mute)
         footer:SetMaxLines(2)
-        footer:SetText("Clic en una ruta: mapa · AH neta con 5 % de comisión asumida.")
+        footer:SetText(L("Clic en una ruta: mapa · AH neta con 5 % de comisión asumida."))
         local marketHint = field(frame, "GameFontHighlightSmall", 18, 548, 672, mute)
-        marketHint:SetText("Precios de Auctionator · Escanea desde la casa de subastas para actualizarlos.")
+        marketHint:SetText(L("Precios de Auctionator · Escanea desde la casa de subastas para actualizarlos."))
 
         local activeItem, activeQuote, changingQuantity, cachedContext
         local quotes = {}
@@ -387,7 +387,7 @@ function ui.setup(spots, widgets, actions)
         local function readBags()
             knownCount = useBags and activeItem and bagsOnly(activeItem[1]) or nil
         end
-        local bags = button(frame, "Contar bolsas", 102, 18, 81, function()
+        local bags = button(frame, L("Contar bolsas"), 102, 18, 81, function()
             useBags = not useBags
             readBags()
             updatePlan()
@@ -406,17 +406,17 @@ function ui.setup(spots, widgets, actions)
             local needed = materials.remaining(amount, knownCount)
             local budget = materials.buyBudget(needed, activeQuote)
             bags:SetShown(activeItem ~= nil)
-            bags:SetText(useBags and "Bolsas: sí" or "Contar bolsas")
+            bags:SetText(useBags and L("Bolsas: sí") or L("Contar bolsas"))
             bagCount:SetShown(useBags and activeItem ~= nil)
-            bagCount:SetText(knownCount ~= nil and ("Llevas %d"):format(knownCount) or "Sin lectura de bolsas")
+            bagCount:SetText(knownCount ~= nil and L("Llevas %d"):format(knownCount) or L("Sin lectura de bolsas"))
             if not amount then
-                compare:SetText("Opcional · compara tiempo y compra")
+                compare:SetText(L("Opcional · compara tiempo y compra"))
             elseif needed == 0 then
-                compare:SetText("Meta cubierta con tus bolsas")
+                compare:SetText(L("Meta cubierta con tus bolsas"))
             elseif budget then
-                compare:SetText((useBags and knownCount ~= nil and ("Faltan %d · compra "):format(needed) or "Compra al escaneo: ") .. money(budget))
+                compare:SetText((useBags and knownCount ~= nil and L("Faltan %d · compra "):format(needed) or L("Compra al escaneo: ")) .. money(budget))
             else
-                compare:SetText("Compra: sin cotización vigente")
+                compare:SetText(L("Compra: sin cotización vigente"))
             end
             for _, card in ipairs(cards) do
                 card.plan:SetText(planLabel(card.route, needed))
@@ -424,18 +424,18 @@ function ui.setup(spots, widgets, actions)
                     and needed ~= nil and needed > 0 and (not useBags or knownCount ~= nil))
             end
             marketHint:SetText(amount and
-                (useBags and knownCount == nil and "No pude leer tus bolsas; el cálculo usa la cantidad completa."
-                or "Meta en tiempo activo, sin viaje. El escaneo no garantiza precio ni stock.")
-                or "Precios de Auctionator · Escanea desde la casa de subastas para actualizarlos.")
+                (useBags and knownCount == nil and L("No pude leer tus bolsas; el cálculo usa la cantidad completa.")
+                or L("Meta en tiempo activo, sin viaje. El escaneo no garantiza precio ni stock."))
+                or L("Precios de Auctionator · Escanea desde la casa de subastas para actualizarlos."))
         end
         local inventoryEvents = CreateFrame("Frame")
         pcall(inventoryEvents.RegisterEvent,inventoryEvents,"BAG_UPDATE_DELAYED")
-        inventoryEvents:SetScript("OnEvent", guard("Bolsas de materiales", function()
+        inventoryEvents:SetScript("OnEvent", guard(L("Bolsas de materiales"), function()
             if not useBags or not frame:IsShown() then return end
             readBags()
             updatePlan()
         end))
-        quantity:SetScript("OnTextChanged", guard("Cantidad de material", function(self)
+        quantity:SetScript("OnTextChanged", guard(L("Cantidad de material"), function(self)
             if changingQuantity or not activeItem then return end
             amounts[activeItem[1]] = materials.quantity(self:GetText())
             updatePlan()
@@ -465,23 +465,23 @@ function ui.setup(spots, widgets, actions)
                     tint(card.metrics, row.blocked and amber or row.units ~= nil and mint or mute)
                     if row.basis == "nodeScenario" then
                         local lowGold, highGold = materials.goldPerHour(row.low, quote), materials.goldPerHour(row.high, quote)
-                        card.metrics:SetText(("~%.0f–%.0f u/h · %s"):format(row.low, row.high,
-                            lowGold and ("~%.2f–%.2f oro/h neto"):format(lowGold,highGold) or "sin oro/h de AH"))
+                        card.metrics:SetText(L("~%.0f–%.0f u/h · %s"):format(row.low, row.high,
+                            lowGold and L("~%.2f–%.2f oro/h neto"):format(lowGold,highGold) or L("sin oro/h de AH")))
                     elseif row.units ~= nil and not row.blocked then
                         local profit = materials.goldPerHour(row.units, quote)
-                        card.metrics:SetText(("%s%.1f u/h · %s"):format(row.basis=="personal" and "" or "~", row.units,
-                            profit and ("~%.2f oro/h neto"):format(profit) or "sin oro/h de AH"))
+                        card.metrics:SetText(L("%s%.1f u/h · %s"):format(row.basis=="personal" and "" or "~", row.units,
+                            profit and L("~%.2f oro/h neto"):format(profit) or L("sin oro/h de AH")))
                     else
-                        card.metrics:SetText(row.blocked or sources[row.basis] or "Sin estimación")
+                        card.metrics:SetText(row.blocked or L(sources[row.basis]) or L("Sin estimación"))
                     end
                 end
             end
             updatePlan()
         end
 
-        refresh = guard("Actualizar materiales", function(force, suppliedContext)
+        refresh = guard(L("Actualizar materiales"), function(force, suppliedContext)
             local query = normalize(search:GetText())
-            placeholder:SetText(group == "Invierno" and "Buscar en Navidad…" or "Buscar: seda, torio, 4306…")
+            placeholder:SetText(group == "Invierno" and L("Buscar en Navidad…") or L("Buscar: seda, torio, 4306…"))
             placeholder:SetShown(query == "")
             clearButton:SetShown(query ~= "")
             matches = {}
@@ -514,7 +514,7 @@ function ui.setup(spots, widgets, actions)
                 if row.item then
                     local on = selectedItem == row.item
                     row.bg:SetColorTexture(on and .19 or .075, on and .15 or .10, on and .09 or .145, 1)
-                    row.name:SetText(row.item[2])
+                    row.name:SetText(materials.name(row.item[1]))
                 end
             end
             noItem:SetShown(selectedItem == nil)
@@ -534,7 +534,7 @@ function ui.setup(spots, widgets, actions)
             local ranked, leads = {}, {}
             if selectedItem then
                 select = selectedItem[1]
-                selectedName:SetText(selectedItem[2])
+                selectedName:SetText(materials.name(selectedItem[1]))
                 local model = modelFor(selectedItem, suppliedContext, force == true)
                 ranked, leads = model.ranked, model.leads
                 for _, option in ipairs(modes) do
@@ -547,32 +547,32 @@ function ui.setup(spots, widgets, actions)
                     if row.skillMin and (not minSkill or row.skillMin < minSkill) then minSkill = row.skillMin end
                 end
                 if model.level < 1 then
-                    explanation:SetText("Nivel sin confirmar · Vuelve a abrir el menú tras cargar.")
+                    explanation:SetText(L("Nivel sin confirmar · Vuelve a abrir el menú tras cargar."))
                 elseif materials.winter[select] then
-                    explanation:SetText(materials.winter[select].hint)
+                    explanation:SetText(L(materials.winter[select].hint))
                 elseif model.gathering and model.skill == 0 then
-                    explanation:SetText("Aprende " .. selectedItem[4] .. " para estimar el rendimiento.")
+                    explanation:SetText(L("Aprende ") .. L(selectedItem[4]) .. L(" para estimar el rendimiento."))
                 elseif model.gathering and model.skill == nil then
-                    explanation:SetText("Habilidad sin confirmar · Se muestran puntos documentados.")
+                    explanation:SetText(L("Habilidad sin confirmar · Se muestran puntos documentados."))
                 elseif model.gathering and minSkill and model.skill < minSkill then
-                    explanation:SetText(("%s %d · Necesitas al menos %d para estos nodos."):format(selectedItem[4],model.skill,minSkill))
+                    explanation:SetText(L("%s %d · Necesitas al menos %d para estos nodos."):format(L(selectedItem[4]),model.skill,minSkill))
                 elseif hasScenario then
-                    explanation:SetText(("%s %d · 20 min · 25–50 %% de puntos útiles · Sin respawn."):format(selectedItem[4],model.skill))
+                    explanation:SetText(L("%s %d · 20 min · 25–50 %% de puntos útiles · Sin respawn."):format(L(selectedItem[4]),model.skill))
                 elseif model.gathering and nodeMode and #ranked == 0 then
-                    explanation:SetText(("%s %d · No hay un recorrido estimable con estos datos."):format(selectedItem[4],model.skill))
+                    explanation:SetText(L("%s %d · No hay un recorrido estimable con estos datos."):format(L(selectedItem[4]),model.skill))
                 elseif model.gathering then
-                    explanation:SetText(("%s %d · %s"):format(selectedItem[4],model.skill,
-                        #ranked > 0 and "Se incluyen tus mediciones." or "Puntos documentados; elige un escenario."))
+                    explanation:SetText(("%s %d · %s"):format(L(selectedItem[4]),model.skill,
+                        #ranked > 0 and L("Se incluyen tus mediciones.") or L("Puntos documentados; elige un escenario.")))
                 else
-                    explanation:SetText(#ranked > 0 and ("Tasa y respaldo · Nivel %d · Solo"):format(model.level)
-                        or ("Nivel %d · Sin una tasa fiable; consulta las rutas documentadas."):format(model.level))
+                    explanation:SetText(#ranked > 0 and L("Tasa y respaldo · Nivel %d · Solo"):format(model.level)
+                        or L("Nivel %d · Sin una tasa fiable; consulta las rutas documentadas."):format(model.level))
                 end
             else
                 cachedContext = nil
-                selectedName:SetText("Elige un material")
+                selectedName:SetText(L("Elige un material"))
                 selectedPrice:SetText("")
                 for _, option in ipairs(modes) do option.widget:Hide() end
-                explanation:SetText("Prueba el nombre en español, inglés o el ID del objeto.")
+                explanation:SetText(L("Prueba el nombre en español, inglés o el ID del objeto."))
             end
             local focused
             if returnSpot and selectedItem and returnItem == selectedItem[1] then
@@ -582,7 +582,7 @@ function ui.setup(spots, widgets, actions)
                     end
                     if focused then break end
                 end
-                if not focused then explanation:SetText("La ruta anterior no está disponible con tu nivel o profesión actual.") end
+                if not focused then explanation:SetText(L("La ruta anterior no está disponible con tu nivel o profesión actual.")) end
             end
             local visibleRoutes = {}
             for i = 1, #cards do
@@ -599,35 +599,35 @@ function ui.setup(spots, widgets, actions)
                     card.measure:SetShown(actions.measure ~= nil and not row.blocked and (not row.gathering or row.gatherTier ~= nil))
                     local isReturn = returnItem == row.itemID and returnSpot == row.spot.id
                     card.accent:SetShown(isReturn)
-                    card.title:SetText((isReturn and "Tu ruta · " or ranked[i] == row and ("#%d · "):format(i)
-                        or "Ruta · ") .. row.spot.name)
+                    card.title:SetText((isReturn and L("Tu ruta · ") or ranked[i] == row and ("#%d · "):format(i)
+                        or L("Ruta · ")) .. row.spot.name)
                     card.rhythm:SetText(row.count ~= nil and
-                        ("Tu ritmo · " .. materials.calibrationProgress(row.count, row.seconds, row.basis == "personal")) or
-                        (card.measure:IsShown() and "Tu ritmo · Datos del personaje no disponibles" or ""))
+                        (L("Tu ritmo · ") .. materials.calibrationProgress(row.count, row.seconds, row.basis == "personal")) or
+                        (card.measure:IsShown() and L("Tu ritmo · Datos del personaje no disponibles") or ""))
                     tint(card.rhythm, row.basis == "personal" and mint or gold)
                     local levelText = row.spot.zone
-                    if row.mobLevel then levelText = levelText .. (" · Nv. %d"):format(row.mobLevel) end
-                    local evidence = row.basis == "personal" and "Medición propia"
-                        or row.skinChance and ("%.0f %% · %d desollados"):format(row.skinChance * 100, row.skinSample)
-                        or row.hits and row.chance and ("%.0f %% obs. · %d hallazgos"):format(row.chance * 100, row.hits)
-                        or row.chance and ("%.0f %% obs. · %d bajas"):format(row.chance * 100, row.sample)
-                        or row.drop and ("%.2f u/baja · %d muestras"):format(row.drop, row.sample or 0)
-                        or row.nodeCount and (row.nodeCount == 0 and "Sin puntos accesibles" or
-                            ("%d puntos documentados"):format(row.nodeCount)) or "Sin medición"
+                    if row.mobLevel then levelText = levelText .. L(" · Nv. %d"):format(row.mobLevel) end
+                    local evidence = row.basis == "personal" and L("Medición propia")
+                        or row.skinChance and L("%.0f %% · %d desollados"):format(row.skinChance * 100, row.skinSample)
+                        or row.hits and row.chance and L("%.0f %% obs. · %d hallazgos"):format(row.chance * 100, row.hits)
+                        or row.chance and L("%.0f %% obs. · %d bajas"):format(row.chance * 100, row.sample)
+                        or row.drop and L("%.2f u/baja · %d muestras"):format(row.drop, row.sample or 0)
+                        or row.nodeCount and (row.nodeCount == 0 and L("Sin puntos accesibles") or
+                            L("%d puntos documentados"):format(row.nodeCount)) or L("Sin medición")
                     if row.hits and row.hits < 10 then
-                        evidence = evidence .. " · pocos datos"
+                        evidence = evidence .. L(" · pocos datos")
                     end
                     if row.mixLow and (row.mixHigh - row.mixLow) / math.max(row.units, .01) > .65 then
-                        evidence = evidence .. " · variable"
+                        evidence = evidence .. L(" · variable")
                     end
                     if row.gathering and not row.gatherTier and not row.blocked then
-                        evidence = evidence .. " · habilidad no confirmada"
+                        evidence = evidence .. L(" · habilidad no confirmada")
                     end
                     if row.basis == "nodeScenario" then
                         if row.gathering.nodeLabel then
-                            card.meta:SetText(("Brezospina · inicio ~%.0f, %.0f"):format(row.x,row.y))
+                            card.meta:SetText(L("Brezospina · inicio ~%.0f, %.0f"):format(row.x,row.y))
                         else
-                            card.meta:SetText(("Circuito · hasta %d puntos · inicio ~%.0f, %.0f"):format(row.circuitPoints, row.x, row.y))
+                            card.meta:SetText(L("Circuito · hasta %d puntos · inicio ~%.0f, %.0f"):format(row.circuitPoints, row.x, row.y))
                         end
                     else
                         card.meta:SetText(levelText .. " · " .. evidence)
@@ -636,19 +636,19 @@ function ui.setup(spots, widgets, actions)
             end
             if selectedItem and (not cachedContext or cachedContext.level > 0) and #ranked == 0 and #leads == 0 then
                 if select == 6889 then
-                    explanation:SetText("Primera ruta de huevos desde el nivel 7 en Mulgore.")
+                    explanation:SetText(L("Primera ruta de huevos desde el nivel 7 en Mulgore."))
                 elseif addon.access and addon.access.starter then
-                    explanation:SetText("Sin recorridos para este material en la vista inicial a tu nivel.")
+                    explanation:SetText(L("Sin recorridos para este material en la vista inicial a tu nivel."))
                 else
-                    explanation:SetText("No hay rutas compatibles con este personaje y material en el catálogo.")
+                    explanation:SetText(L("No hay rutas compatibles con este personaje y material en el catálogo."))
                 end
             end
             updateQuotes(force == true)
         end)
-        search:SetScript("OnTextChanged", guard("Buscar material", function()
+        search:SetScript("OnTextChanged", guard(L("Buscar material"), function()
             if not skipSearchChange then page, returnSpot, returnItem = 1, nil, nil; refresh() end
         end))
-        frame:SetScript("OnUpdate", guard("Cotizaciones de materiales", function(_, delta)
+        frame:SetScript("OnUpdate", guard(L("Cotizaciones de materiales"), function(_, delta)
             elapsed, poll = elapsed + delta, poll + delta
             if elapsed < .5 then return end
             elapsed = 0
@@ -667,10 +667,10 @@ function ui.setup(spots, widgets, actions)
         end))
         return function(query, preferredSpot, onReturn)
             returnToTop = type(onReturn) == "function" and onReturn or nil
-            winterButton:SetText(materials.winterSeason() and "Navidad · Rutas" or "Festival de Invierno")
+            winterButton:SetText(materials.winterSeason() and L("Navidad · Rutas") or L("Festival de Invierno"))
             backToTop:SetShown(returnToTop ~= nil)
-            subtitle:SetText(returnToTop and "Desde Top · Cotización del escaneo y rutas para este material"
-                or "Elige qué necesitas · Compara rutas según tu nivel")
+            subtitle:SetText(returnToTop and L("Desde Top · Cotización del escaneo y rutas para este material")
+                or L("Elige qué necesitas · Compara rutas según tu nivel"))
             returnSpot, returnItem = preferredSpot, preferredSpot and tonumber(query) or nil
             if query and query ~= "" then
                 group, page, skipSearchChange = nil, 1, true

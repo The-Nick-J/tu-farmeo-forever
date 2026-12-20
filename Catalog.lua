@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local catalog = {}
 addon.catalog = catalog
 local lootNames = addon.lootNames
@@ -20,11 +21,11 @@ end
 catalog.normalize = normalize
 function catalog.levelText(spot, area)
     local level = spot.areaMinLevels and spot.areaMinLevels[area] or spot.minLevel
-    return level and ("Nv. recomendado %d+"):format(level) or "Nivel sin confirmar"
+    return level and L("Nv. recomendado %d+"):format(level) or L("Nivel sin confirmar")
 end
 
 function catalog.rateText(spot)
-    if spot.goldPerHour then return ("~%.1f oro/h estimado"):format(spot.goldPerHour) end
+    if spot.goldPerHour then return L("~%.1f oro/h estimado"):format(spot.goldPerHour) end
 end
 
 local function validSpot(spot)
@@ -37,15 +38,18 @@ local function validSpot(spot)
 end
 
 local function localizeSpot(spot)
-    local name = lootNames.localize(spot.name)
-    local target = lootNames.localize(spot.target)
-    local loot = lootNames.localize(spot.loot)
+    local english = addon.translateEnglish or L
+    local esName, esLoot = lootNames.localize(spot.name), lootNames.localize(spot.loot)
+    local esTarget = lootNames.localize(spot.target)
     local focus = (_G.TuFarmeoForeverCombatFocus or {})[spot.id]
     local model = (_G.TuFarmeoForeverOnlineDrops or {})[spot.id]
         or (_G.TuFarmeoForeverClassicDrops or {})[spot.id]
     local localized = {}
     for key, value in pairs(spot) do localized[key] = value end
-    localized.name, localized.target, localized.loot = name, target, loot
+    localized.zone = L(spot.zone)
+    localized.name = addon.english and english(spot.name) or esName
+    localized.target = addon.english and english(spot.target) or esTarget
+    localized.loot = addon.english and english(spot.loot) or esLoot
     if focus and focus.map == spot.map and not spot.entranceNames and not spot.materialOnly then
         localized.openWorldCombat = true
         localized.combatFocus = focus
@@ -53,10 +57,11 @@ local function localizeSpot(spot)
         if not localized.minLevel and band then localized.minLevel = band.min end
     end
     local ids = model and (model.npcs or model.enemyIDs) or spot.enemyIDs
-    local enemies = addon.enemyNames and addon.enemyNames.list(ids)
-    localized.keywords = table.concat({spot.keywords or "", spot.name, spot.loot,
-        model and model.targets or "", enemies or ""}, " ")
-    localized.searchText = normalize(table.concat({name, spot.zone, loot, target, localized.keywords}, " "))
+    local enemies = addon.enemyNames and addon.enemyNames.list(ids, nil, true)
+    -- Index both languages once, independent of the current display language.
+    localized.searchText = normalize(table.concat({spot.keywords or "", esName, spot.zone, esLoot, esTarget,
+        english(spot.name), english(spot.zone), english(spot.loot), english(spot.target),
+        model and model.targets or "", enemies or ""}, " "))
     return localized
 end
 
@@ -66,13 +71,13 @@ function catalog.load(defaults, extra, report)
         spots[index], byID[spot.id] = localizeSpot(spot), index
     end
     if extra == nil then return spots end
-    if type(extra) ~= "table" then report("Catálogo", "Formato de catálogo local inválido."); return spots end
+    if type(extra) ~= "table" then report(L("Catálogo"), L("Formato de catálogo local inválido.")); return spots end
     for index, spot in ipairs(extra) do
         if validSpot(spot) then
             local position = byID[spot.id] or #spots + 1
             spots[position], byID[spot.id] = localizeSpot(spot), position
         else
-            report("Catálogo", ("Entrada local %d inválida."):format(index))
+            report(L("Catálogo"), L("Entrada local %d inválida."):format(index))
         end
     end
     return spots
@@ -80,23 +85,23 @@ end
 
 local function suitability(spot, level, itemLevel, class)
     if level and spot.minLevel and level < spot.minLevel then
-        return 4, ("Requiere Nv. %d+"):format(spot.minLevel)
+        return 4, L("Requiere Nv. %d+"):format(spot.minLevel)
     end
-    if spot.recommendedClass and class ~= spot.recommendedClass then return 3, "Clase recomendada distinta" end
+    if spot.recommendedClass and class ~= spot.recommendedClass then return 3, L("Clase recomendada distinta") end
     if itemLevel and spot.minItemLevel and itemLevel < spot.minItemLevel then
-        return 3, ("Equipo recomendado %d+"):format(spot.minItemLevel)
+        return 3, L("Equipo recomendado %d+"):format(spot.minItemLevel)
     end
-    if spot.groupSuggested then return 3, "Evalúa equipo y grupo" end
-    if spot.profession then return 3, "Requiere " .. spot.profession end
-    if not level or not spot.minLevel then return 2, "Nivel sin confirmar" end
-    if not spot.minItemLevel or not itemLevel then return 1, "Equipo sin validar" end
-    return 0, "Cumples nivel y equipo"
+    if spot.groupSuggested then return 3, L("Evalúa equipo y grupo") end
+    if spot.profession then return 3, L("Requiere ") .. L(spot.profession) end
+    if not level or not spot.minLevel then return 2, L("Nivel sin confirmar") end
+    if not spot.minItemLevel or not itemLevel then return 1, L("Equipo sin validar") end
+    return 0, L("Cumples nivel y equipo")
 end
 
 function catalog.search(spots, query, level, itemLevel, class, map, personalRate)
     local words, results = {}, {}
-    local normalized = normalize(query)
-    if normalized:match("^%s*oro%s*$") then normalized = "" end
+    local normalized = normalize(query or "")
+    if normalized:match("^%s*oro%s*$") or normalized:match("^%s*gold%s*$") then normalized = "" end
     for word in normalized:gmatch("%S+") do words[#words + 1] = word end
     for index, spot in ipairs(spots) do
         if not spot.materialOnly and (not map or spot.map == map) then

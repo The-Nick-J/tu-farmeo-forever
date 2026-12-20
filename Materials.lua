@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local materials = {}
 addon.materials = materials
 
@@ -73,7 +74,7 @@ local winterRoutes = {
         loot = "Bola de nieve", materialOnly = true, seasonalNode = 17202, nodePoint = {.44, .492}},
 }
 function materials.name(itemID)
-    for _, item in ipairs(materials.catalog) do if item[1]==itemID then return item[2] end end
+    for _, item in ipairs(materials.catalog) do if item[1]==itemID then return addon.english and item[3] or item[2] end end
 end
 
 local catalogCategory = {}
@@ -139,8 +140,8 @@ local function clockText(seconds)
     return ("%d:%02d"):format(math.floor(seconds / 60), math.floor(seconds % 60))
 end
 function materials.calibrationProgress(count, seconds, ready)
-    if ready then return ("%d sesiones propias · %s activos"):format(count, clockText(seconds)) end
-    return ("%d/%d sesiones · %s/%s activos"):format(math.min(minSessions, count), minSessions,
+    if ready then return L("%d sesiones propias · %s activos"):format(count, clockText(seconds)) end
+    return L("%d/%d sesiones · %s/%s activos"):format(math.min(minSessions, count), minSessions,
         clockText(math.min(minTotal, seconds)), clockText(minTotal))
 end
 
@@ -152,12 +153,12 @@ local reasonText = {
     duplicate="Esa medición ya estaba registrada", context="No pude verificar esta medición",
 }
 function materials.calibrationReceipt(run)
-    if type(run) ~= "table" then return "Tu ritmo · sin confirmación para este registro" end
+    if type(run) ~= "table" then return L("Tu ritmo · sin confirmación para este registro") end
     if run.included then
-        if run.rate ~= nil then return ("Tu ritmo · contó · %.1f u/h medidos"):format(run.rate), true end
-        return "Tu ritmo · contó · " .. materials.calibrationProgress(run.count, run.seconds), true
+        if run.rate ~= nil then return L("Tu ritmo · contó · %.1f u/h medidos"):format(run.rate), true end
+        return L("Tu ritmo · contó · ") .. materials.calibrationProgress(run.count, run.seconds), true
     end
-    return "Tu ritmo · no contó: " .. (reasonText[run.reason] or reasonText.context), false
+    return L("Tu ritmo · no contó: ") .. L(reasonText[run.reason] or reasonText.context), false
 end
 -- Relative combat throughput, not a prediction of actual kills. Uses the
 -- existing ranking curve; the pace is an explicitly assumed max, not game data.
@@ -295,7 +296,13 @@ function materials.addGatheringZones(spots, nodeRows)
         end
     end
     for _, route in ipairs(winterRoutes) do
-        if not existing[route.id] then spots[#spots + 1] = route end
+        if not existing[route.id] then
+            local localized = {}
+            for key, value in pairs(route) do localized[key] = value end
+            localized.name, localized.zone = L(route.name), L(route.zone)
+            localized.target, localized.loot = L(route.target), L(route.loot)
+            spots[#spots + 1] = localized
+        end
     end
     for _, spot in ipairs(spots) do
         if spot.id:match("^gather%-") then represented[spot.map] = true end
@@ -307,8 +314,8 @@ function materials.addGatheringZones(spots, nodeRows)
         local zone = row[2]
         local starter = addon.access and addon.access.starter
         if not represented[zone] and (not starter or minimum[zone] and minimum[zone] <= addon.access.limit) then
-            spots[#spots + 1] = {id = "gather-material-zone-" .. zone, name = row[3], zone = row[3], map = zone,
-                target = "Registra una vuelta de recolección. Detén la sesión al terminar.", loot = "Recolección",
+            spots[#spots + 1] = {id = "gather-material-zone-" .. zone, name = L(row[3]), zone = L(row[3]), map = zone,
+                target = L("Registra una vuelta de recolección. Detén la sesión al terminar."), loot = L("Recolección"),
                 materialOnly = true, minLevel = starter and minimum[zone] or nil}
             represented[zone] = true
         end
@@ -329,12 +336,12 @@ function materials.nodeContext(spots, nodeRows, itemID)
             local zone, tiers = row[2], row[4]
             local route = represented[zone]
             if not route then
-                route = {id = "material-zone-" .. zone, name = row[3], zone = row[3], map = zone}
+                route = {id = "material-zone-" .. zone, name = L(row[3]), zone = L(row[3]), map = zone}
                 expanded[#expanded + 1] = route
             end
             result[route.id] = {spawns = tiers[#tiers][2], skillMin = tiers[1][1],
                 tiers = tiers, profession = catalogCategory[itemID] == "Herboristería" and "Herboristería" or "Minería",
-                nodeLabel = itemID == 2452 and "Cardopresto de Brezospina" or nil, source = "Forever Nodes / GatherLite"}
+                nodeLabel = itemID == 2452 and L("Cardopresto de Brezospina") or nil, source = "Forever Nodes / GatherLite"}
         end
     end
     return expanded, result
@@ -416,17 +423,18 @@ function materials.rank(spots, itemID, context)
                 if number(key) and key >= 0 and key <= 9999 then
                     row.point = {(math.floor(key / 100) + .5) / 100, (key % 100 + .5) / 100}
                     row.pointKind = "node"
+                    row.point.nodeKeys = tier[3]
                 end
             end
             if skin then
                 row.skinChance, row.skinSample = skin[1] / skin[2], skin[2]
                 row.evidenceScore = conservativeShare(row.skinChance, row.skinSample)
-                row.source = "Forever Drop Tables · desuello"
+                row.source = L("Forever Drop Tables · desuello")
                 row.skinUnits = skin[3] / skin[2]
                 if skin[4] and skin[5] then
                     row.point, row.pointKind = {skin[4], skin[5]}, "hotspot"
                 end
-                if number(gatherSkill) and gatherSkill < 1 then row.blocked = "Requiere aprender Desuello" end
+                if number(gatherSkill) and gatherSkill < 1 then row.blocked = L("Requiere aprender Desuello") end
             end
             local insufficient = gathering and number(gatherSkill) and positive(gathering.skillMin) and gatherSkill < gathering.skillMin
             if snow then
@@ -434,7 +442,7 @@ function materials.rank(spots, itemID, context)
                 row.basis = "seasonal"
                 local min = context.mapMin and context.mapMin(spot.map)
                 if positive(min) and context.level + 3 < min then
-                    row.blocked = ("Zona sobre tu nivel (recom. %d+)"):format(math.floor(min))
+                    row.blocked = L("Zona sobre tu nivel (recom. %d+)"):format(math.floor(min))
                 end
             end
             if rate ~= nil and not insufficient and not row.blocked then
@@ -446,7 +454,7 @@ function materials.rank(spots, itemID, context)
                 row.basis = "skinning"
                 row.sample = skin[2]
                 if not row.blocked and levelInfo and context.level + 3 < levelInfo.max then
-                    row.blocked = ("Enemigos sobre tu nivel (Nv. %d)"):format(levelInfo.max)
+                    row.blocked = L("Enemigos sobre tu nivel (Nv. %d)"):format(levelInfo.max)
                 end
                 -- The public sample is conditional on skinning. It doesn't
                 -- tell us how many skins/hour or the full size of each stack.
@@ -458,9 +466,9 @@ function materials.rank(spots, itemID, context)
                 local min = context.mapMin and context.mapMin(spot.map)
                 if insufficient then
                     row.nodeCount = 0
-                    row.blocked = "Habilidad insuficiente (mín. " .. row.skillMin .. ")"
+                    row.blocked = L("Habilidad insuficiente (mín. ") .. row.skillMin .. ")"
                 elseif positive(min) and context.level + 3 < min then
-                    row.blocked = ("Zona sobre tu nivel (recom. %d+)"):format(math.floor(min))
+                    row.blocked = L("Zona sobre tu nivel (recom. %d+)"):format(math.floor(min))
                 end
                 if not row.blocked and context.nodeMode then
                     local low, high, x, y, sample, circuitPoints, trace = materials.nodeScenario(gathering, skill, itemID, context, spot.map)

@@ -1,8 +1,26 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
+-- Render copper amounts with the native WoW currency textures.
+function addon.money(copper, size, compact)
+    if type(copper) ~= "number" or copper < 0 then return "—" end
+    size = size or 12
+    copper = math.floor(copper + .5)
+    local amounts = {math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100}
+    local names = {"Gold", "Silver", "Copper"}
+    local parts = {}
+    for i, amount in ipairs(amounts) do
+        if not compact or amount > 0 or i == 3 and #parts == 0 then
+            parts[#parts + 1] = ("%d |TInterface\\MoneyFrame\\UI-%sIcon:%d:%d|t"):format(
+                amount, names[i], size, size)
+        end
+    end
+    return table.concat(parts, "  ")
+end
+
 local path = "Interface\\AddOns\\TuFarmeoForever\\Data\\Icons\\"
 local icons = {}
 addon.icons = icons
-for key in ("compass map target loot vendor auction coin top journal search goal ore clock"):gmatch("%a+") do
+for key in ("compass map target loot vendor auction coin top journal search goal ore clock settings"):gmatch("%a+") do
     icons[key] = path .. key .. ".tga"
 end
 
@@ -25,20 +43,20 @@ end
 
 function access.command(db, mode)
     if mode == "" then
-        print("Tu Farmeo Forever · Catálogo " .. (access.starter and "inicial (1–20)" or "completo")
-            .. " · /tf catalogo inicial | completo")
+        print(L("Tu Farmeo Forever · Catálogo ") .. (access.starter and L("inicial (1–20)") or "completo")
+            .. L(" · /tf catalogo inicial | completo"))
         return
     end
     if mode ~= "inicial" and mode ~= "completo" then
-        print("Usa /tf catalogo inicial o /tf catalogo completo.")
+        print(L("Usa /tf catalogo inicial o /tf catalogo completo."))
         return
     end
     if addon.session.running() then
-        print("Termina la sesión antes de cambiar el catálogo.")
+        print(L("Termina la sesión antes de cambiar el catálogo."))
         return
     end
     db.starterView = mode == "inicial"
-    print("Tu Farmeo Forever · Catálogo " .. mode .. " seleccionado. Usa /reload para aplicarlo.")
+    print(L("Tu Farmeo Forever · Catálogo ") .. L(mode) .. L(" seleccionado. Usa /reload para aplicarlo."))
 end
 
 function addon.icon(parent, key, x, y, size)

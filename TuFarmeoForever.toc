@@ -1,11 +1,14 @@
 ## Interface: 16001
 ## Title: Tu Farmeo Forever
-## Notes: Rutas de combate, materiales y oro por hora en WoW Forever.
+## Notes: Combat routes, materials and gold per hour in WoW Forever.
+## Notes-esES: Rutas de combate, materiales y oro por hora en WoW Forever.
+## Notes-esMX: Rutas de combate, materiales y oro por hora en WoW Forever.
 ## Version: 2.0.0-beta.2
 ## IconTexture: Interface\AddOns\TuFarmeoForever\Data\Icons\compass.tga
 ## OptionalDeps: OpenMap, TuFarmeoForeverLocal, Auctionator
 ## SavedVariables: TuFarmeoForeverDB
 
+Localization.lua
 Presentation.lua
 Spots.lua
 LootNames.lua

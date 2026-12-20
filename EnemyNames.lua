@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local enemyNames = {}
 addon.enemyNames = enemyNames
 
@@ -9,7 +10,8 @@ local names = {
     [1027] = "Guerrero Branquiazul",
 }
 
-function enemyNames.list(ids, limit)
+function enemyNames.list(ids, limit, forSearch)
+    if addon.english and not forSearch then return end
     if type(ids) ~= "table" then return end
     local labels = {}
     local extra = _G.TuFarmeoForeverEnemyNames or {}
@@ -21,7 +23,7 @@ function enemyNames.list(ids, limit)
                 labels[#labels + 1] = label
             else
                 missing = missing + 1
-                if not limit then labels[#labels + 1] = ("PNJ #%.0f (nombre esMX pendiente)"):format(id) end
+                if not limit and not forSearch then labels[#labels + 1] = L("PNJ #%.0f (nombre esMX pendiente)"):format(id) end
             end
         end
     end
@@ -34,7 +36,7 @@ function enemyNames.targetText(spot)
     local online = _G.TuFarmeoForeverOnlineDrops or {}
     local classic = _G.TuFarmeoForeverClassicDrops or {}
     local model = online[spot.id] or classic[spot.id]
-    local labels = enemyNames.list(spot.enemyIDs) or model and enemyNames.list(model.enemyIDs or model.npcs, 3)
+    local labels = addon.english and model and model.targets or enemyNames.list(spot.enemyIDs) or model and enemyNames.list(model.enemyIDs or model.npcs, 3)
     if not labels then return spot.target end
     if spot.target == "" then return labels end
     return labels .. " · " .. spot.target

@@ -1,4 +1,5 @@
 local _, addon = ...
+local L = addon.L or function(text) return text end
 local market = { revision = 0 }
 addon.market = market
 local lootNames = addon.lootNames
@@ -129,10 +130,10 @@ local function scanShortcut()
     local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     button:SetSize(265, 22)
     button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -32, -2)
-    button:SetText("Actualizar precios · Tu Farmeo Forever")
+    button:SetText(L("Actualizar precios · Tu Farmeo Forever"))
     button:SetScript("OnClick", function()
         if not auctionAPI() then
-            print("Tu Farmeo Forever: Auctionator no está disponible.")
+            print(L("Tu Farmeo Forever: Auctionator no está disponible."))
             return
         end
         local tab = _G.AuctionatorTabs_Auctionator
@@ -141,14 +142,14 @@ local function scanShortcut()
         local native = _G.AuctionatorConfigFrame and _G.AuctionatorConfigFrame.ScanButton
         if native and type(native.Click) == "function" then
             if native.IsEnabled and not native:IsEnabled() then
-                print("Tu Farmeo Forever · Auctionator aún no permite otro escaneo.")
+                print(L("Tu Farmeo Forever · Auctionator aún no permite otro escaneo."))
                 return
             end
             local ok = pcall(native.Click, native)
             if ok then return end
         end
-        local label = native and native.GetText and native:GetText() or "Escaneo completo"
-        print(("Tu Farmeo Forever: en la pestaña Auctionator, pulsa %q."):format(label))
+        local label = native and native.GetText and native:GetText() or L("Escaneo completo")
+        print(L("Tu Farmeo Forever: en la pestaña Auctionator, pulsa %q."):format(label))
     end)
     market.scanButton = button
 end
@@ -178,7 +179,7 @@ function market.lootPrice(id)
     local name, vendor, quality, bind, link, texture = itemInfo({id=id})
     local price, status
     if name and isTradeable(quality, bind, false) then price, status = exactPrice(link) end
-    return lootNames.name(id, name) or name or ("Objeto #" .. id), texture, price, vendor, status
+    return lootNames.name(id, name) or name or (L("Objeto #") .. id), texture, price, vendor, status
 end
 
 -- A fork may load on demand, change its API table or lack the scan callback.
@@ -277,7 +278,7 @@ function market.estimate(spot, areaIndex)
             local price, auction, clientName = itemValue({id = id, link = item.link,
                 vendorOnly = item.vendorOnly, tradeable = item.tradeable})
             if price and price > 0 then
-                local label = lootNames.name(id, clientName) or ("Objeto #%d · nombre esMX pendiente"):format(id)
+                local label = lootNames.name(id, clientName) or L("Objeto #%d · nombre esMX pendiente"):format(id)
                 data.quotes[#data.quotes + 1] = {name = label, price = price / copperPerGold, auction = auction}
             end
         end
