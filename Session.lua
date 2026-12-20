@@ -136,13 +136,17 @@ end
 
 -- Only a loot message and a positive wallet change together count as coins.
 -- Each side expires independently, even if the next event is of the same kind.
-local moneyCorrelationWindow = .75
+local moneyCorrelationWindow, maxMoneyNotices = .75, 16
+local function unmatchedMoney(current)
+    current.moneyExpired = (current.moneyExpired or 0) + 1
+    skip()
+end
 local function expireMoney(current, reset)
     local now = GetTime()
-    if current.pendingMoneyAt and (reset or now - current.pendingMoneyAt > moneyCorrelationWindow) then
-        current.moneyExpired = (current.moneyExpired or 0) + 1
-        skip()
-        current.pendingMoneyAt = nil
+    local notices = current.moneyNotices
+    while notices and notices[1] and (reset or now - notices[1] > moneyCorrelationWindow) do
+        table.remove(notices, 1)
+        unmatchedMoney(current)
     end
     if current.pendingMoneyGainAt and (reset or now - current.pendingMoneyGainAt > moneyCorrelationWindow) then
         current.pendingMoneyGainAt, current.pendingMoneyGain = nil, nil
@@ -332,10 +336,11 @@ local function addLoot(text, lineID, trusted)
 end
 
 local function correlateMoney(current)
-    if not current.pendingMoneyAt or not current.pendingMoneyGain then return end
+    if not current.pendingMoneyGain or not (current.moneyNotices and current.moneyNotices[1]) then return end
+    table.remove(current.moneyNotices, 1)
     local copper = current.pendingMoneyGain
     current.moneyMatched = (current.moneyMatched or 0) + 1
-    current.pendingMoneyAt, current.pendingMoneyGainAt, current.pendingMoneyGain = nil, nil, nil
+    current.pendingMoneyGainAt, current.pendingMoneyGain = nil, nil
     current.coins = current.coins + copper
     current.summaryChanged = true
     recordReward(copper)
@@ -346,7 +351,13 @@ local function addMoney(lineID)
     local current = active
     current.moneyMessages = (current.moneyMessages or 0) + 1
     expireMoney(current)
-    current.pendingMoneyAt = current.pendingMoneyAt or GetTime()
+    -- Distinct loot lines can precede successive wallet updates. Never infer a
+    -- second credit from the text or from a duplicate without a usable line ID.
+    local notices = current.moneyNotices or {}
+    current.moneyNotices = notices
+    if notices[1] and not lineID then return end
+    if #notices >= maxMoneyNotices then unmatchedMoney(current); return end
+    notices[#notices + 1] = GetTime()
     correlateMoney(current)
 end
 
@@ -680,7 +691,7 @@ local function restoreSession(character)
     state.lines, state.batch, state.lastPickup = {}, nil, nil
     state.values, state.coinValues, state.valueIndex, state.coinIndex = {}, {}, 0, 0
     state.moneyBalance = GetMoney and plain(GetMoney())
-    state.pendingMoneyGain, state.pendingMoneyAt, state.pendingMoneyGainAt = nil, nil, nil
+    state.pendingMoneyGain, state.moneyNotices, state.pendingMoneyGainAt = nil, nil, nil
     state.afk = UnitIsAFK and UnitIsAFK("player") or false
     state.available = state.available ~= false and session.eventsAvailable
     state.changed, state.totals = true, nil
