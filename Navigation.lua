@@ -781,9 +781,69 @@ function navigation.setup(spots, ui, actions)
             timing:SetMaxLines(1)
             local goal = label(journal, "GameFontNormal", 24, -443, 500)
             goal:SetMaxLines(1)
-            local detail = label(journal, "GameFontHighlightSmall", 24, -470, 500)
-            detail:SetMaxLines(5)
-            detail:SetSpacing(3)
+            local lootColumns = {
+                {24, 203, "Objeto", "LEFT"}, {230, 41, "Cant.", "RIGHT"},
+                {277, 77, "Por unidad", "RIGHT"}, {360, 78, "Total", "RIGHT"},
+                {445, 78, "Fuente", "LEFT"},
+            }
+            local lootHeaders, lootRows, shownLoot, lootPage = {}, {}, {}, 1
+            local lootPageSize = 3
+            for index, col in ipairs(lootColumns) do
+                local heading = label(journal, "GameFontHighlightSmall", col[1], -465, col[2])
+                heading:SetJustifyH(col[4])
+                heading:SetMaxLines(1)
+                heading:SetTextColor(.65, .77, .89)
+                heading:SetText(L(col[3]))
+                lootHeaders[index] = heading
+            end
+            for i = 1, lootPageSize do
+                local row = {}
+                for j, col in ipairs(lootColumns) do
+                    local cell = label(journal, "GameFontHighlightSmall", col[1], -481 - (i-1)*17, col[2])
+                    cell:SetJustifyH(col[4])
+                    cell:SetMaxLines(1)
+                    row[j] = cell
+                end
+                row[4]:SetTextColor(.98, .82, .51)
+                lootRows[i] = row
+            end
+            local emptyLoot = label(journal, "GameFontHighlightSmall", 24, -478, 500)
+            local lootCount = label(journal, "GameFontHighlightSmall", 24, -539, 220)
+            local previousLoot, nextLoot
+            local function drawLoot(emptyMessage)
+                local count = #shownLoot
+                local offset = (lootPage - 1) * lootPageSize
+                emptyLoot:SetShown(count == 0)
+                emptyLoot:SetText(emptyMessage or L("Sin detalle de objetos para esta sesión."))
+                for _, heading in ipairs(lootHeaders) do heading:SetShown(count > 0) end
+                for i, row in ipairs(lootRows) do
+                    local item = shownLoot[offset + i]
+                    for _, cell in ipairs(row) do cell:SetShown(item ~= nil) end
+                    if item then
+                        local source = item.source == "Auctionator" and L("Subasta neta")
+                            or item.source == "vendedor" and L("Vendedor")
+                            or item.source == "sin venta" and L("sin venta") or L("sin valorar")
+                        local unit = item.value / item.quantity
+                        row[1]:SetText(item.name)
+                        row[2]:SetText(tostring(item.quantity))
+                        row[3]:SetText(item.value > 0 and ((unit % 1 ~= 0 and "~ " or "") .. journalMoney(math.floor(unit + .5))) or "—")
+                        row[4]:SetText(item.value > 0 and journalMoney(item.value) or "—")
+                        row[5]:SetText(source)
+                    end
+                end
+                lootCount:SetShown(count > 0)
+                lootCount:SetText(L("Objetos %d–%d de %d"):format(offset + 1, math.min(offset + lootPageSize, count), count))
+                previousLoot:SetShown(count > lootPageSize)
+                nextLoot:SetShown(count > lootPageSize)
+                previousLoot:SetEnabled(lootPage > 1)
+                nextLoot:SetEnabled(offset + lootPageSize < count)
+            end
+            previousLoot = button(journal, L("Botín anterior"), 122, 273, journalHeight-556, function()
+                if lootPage > 1 then lootPage = lootPage - 1; drawLoot() end
+            end)
+            nextLoot = button(journal, L("Botín siguiente"), 122, 401, journalHeight-556, function()
+                if lootPage * lootPageSize < #shownLoot then lootPage = lootPage + 1; drawLoot() end
+            end)
             local calibration = label(journal, "GameFontHighlightSmall", 24, -562, 500)
             calibration:SetMaxLines(1)
             local selectedRow, selectedSpot, selectedMaterial
@@ -839,10 +899,11 @@ function navigation.setup(spots, ui, actions)
                     receipt:SetText("")
                     for _, value in ipairs(amounts) do value:SetText("—") end
                     timing:SetText(""); goal:SetText("")
-                    detail:SetText(L("Todavía no hay sesiones guardadas."))
+                    shownLoot, lootPage = {}, 1
+                    drawLoot(L("Todavía no hay sesiones guardadas."))
                     return
                 end
-                local entry, lines = record.entry, {}
+                local entry = record.entry
                 local summary = addon.session.recap(entry)
                 local function amount(coins) return coins and journalMoney(coins) or L("n/d") end
                 detailTitle:SetText(row.spotName)
@@ -858,25 +919,15 @@ function navigation.setup(spots, ui, actions)
                     summary.partial and L("  ·  Registro parcial") or ""))
                 local g = summary.goal
                 if not g then
-                    goal:SetText(L("Botín de mayor valor"))
+                    goal:SetText(L("Botín guardado"))
                 elseif g.kind=="gold" then
                     goal:SetText(L("Meta guardada: %.1f / %.1f oro estimado"):format(g.count/10000,g.target/10000))
                 else
                     goal:SetText(L("Meta guardada: %d / %d %s"):format(g.count,g.target,
                         addon.materials.name(g.itemID) or addon.lootNames and addon.lootNames.name(g.itemID) or type(g.name)=="string" and g.name or (L("Objeto ")..g.itemID)))
                 end
-                local loot = journalLoot(entry)
-                if #loot == 0 then lines[1] = L("Sin detalle de objetos para esta sesión.") end
-                for i = 1, math.min(3, #loot) do
-                    local item = loot[i]
-                    local source = item.source == "Auctionator" and L("  |cff83e2cdSubasta neta|r")
-                        or item.source == "vendedor" and L("  |cffb8cce2Vendedor|r") or ""
-                    local value = item.value > 0 and (journalMoney(item.value) .. source)
-                        or item.source == "sin venta" and L("sin venta") or L("sin valorar")
-                    lines[#lines + 1] = ("%d × %s · %s"):format(item.quantity, item.name, value)
-                end
-                if #loot > 3 then lines[#lines + 1] = #loot == 4 and L("Y 1 tipo más") or L("Y %d tipos más"):format(#loot - 3) end
-                detail:SetText(table.concat(lines, "\n"))
+                shownLoot, lootPage = journalLoot(entry), 1
+                drawLoot()
             end
             local rows = {}
             for i = 1, pageSize do

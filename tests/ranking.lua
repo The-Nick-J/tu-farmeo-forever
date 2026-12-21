@@ -393,24 +393,31 @@ end
 assert(containsText(journal, "Monedas") and containsText(journal, "1|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  0|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t"))
 assert(containsText(journal, "Vendedor") and containsText(journal, "1|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  2|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t"))
 assert(containsText(journal, "Subasta neta") and containsText(journal, "2|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  34|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  56|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:1:0|t"))
-local detail = assert(containsText(journal, "3 × Tela del águila"))
-local display = detail:GetText()
-local first = assert(display:find("3 × Tela del águila · 2|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  34|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  56|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:1:0|t  |cff83e2cdSubasta neta|r", 1, true))
-local second = assert(display:find("2 × Tela del oso · 1|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:1:0|t  2|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  |cffb8cce2Vendedor|r", 1, true))
-assert(first < second and display:find("Objeto #456 · sin valorar", 1, true))
-assert(display:find("Y 1 tipo más", 1, true) and not display:find("#999", 1, true))
+local function visibleExact(text)
+    for _, element in ipairs(journal.children) do
+        if element:IsShown() and element:GetText() == text then return element end
+    end
+end
+local first = assert(visibleExact("Tela del águila"))
+local second = assert(visibleExact("Tela del oso"))
+local unitText = "~ 78|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  19|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:1:0|t"
+assert(first ~= second and visibleExact(unitText))
+assert(visibleExact("Objeto #456") and not visibleExact("Objeto #999") and visibleExact("Objetos 1–3 de 4"))
+local more = assert(visibleExact("Botín siguiente"))
+more.scripts.OnClick(more)
+assert(visibleExact("Objeto #999") and not visibleExact("Tela del águila"))
 price = 97500
 auctionUpdate()
 SlashCmdList.TUFARMEOFOREVER("historial")
-assert(detail:GetText() == display and latest.loot.variantA.totalCopper == 23456)
+assert(visibleExact(unitText) and latest.loot.variantA.totalCopper == 23456)
 for _, row in ipairs(journal.children) do
     if type(row.record) == "table" and row.record.entry == older then
         assert(containsText(row, "10:10") and containsText(row, "Muertes 2"))
         row.scripts.OnClick(row)
     end
 end
-assert(detail:GetText():find("Sin detalle de objetos", 1, true))
+assert(visibleExact("Sin detalle de objetos para esta sesión."))
 TuFarmeoForeverDB.sessions[easy.id] = nil
 SlashCmdList.TUFARMEOFOREVER("historial")
-assert(detail:GetText() == "Todavía no hay sesiones guardadas.")
+assert(visibleExact("Todavía no hay sesiones guardadas."))
 print("OK: historial por sesión, variantes y precios guardados tras un escaneo")

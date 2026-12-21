@@ -534,6 +534,32 @@ local historyPanel = assert(TuFarmeoForeverJournal)
 local historyMap = assert(child(historyPanel, "Button", "Ver en el mapa"))
 assert(historyPanel:IsVisible() and historyMap:IsVisible())
 closeTo(historyPanel.scale, (360 - 16) / 636)
+-- Browse a complete saved loot receipt without recalculating prices or switching sessions.
+local receiptEntry = TuFarmeoForeverDB.sessions["Otra ruta"][1]
+receiptEntry.loot = {
+    {link="|h[Test A]|h", quantity=3, totalCopper=130, source="Auctionator"},
+    {link="|h[Test B]|h", quantity=2, totalCopper=90, source="vendedor"},
+    {link="|h[Test C]|h", quantity=1, totalCopper=10, source="vendedor"},
+    {link="|h[Test D]|h", quantity=2, totalCopper=0, source="sin venta"},
+    {link="|h[Test E]|h", quantity=1, source="sin valor"},
+}
+SlashCmdList.TUFARMEOFOREVER("historial")
+local function visibleText(text)
+    for _, f in ipairs(historyPanel.children) do
+        if f.kind=="FontString" and f:IsVisible() and f:GetText()==text then return f end
+    end
+end
+local prevLoot = assert(child(historyPanel,"Button","Botín anterior"))
+local nextLoot = assert(child(historyPanel,"Button","Botín siguiente"))
+assert(visibleText("Objetos 1–3 de 5") and visibleText("Test A") and not visibleText("Test D"))
+assert(visibleText("~ 43|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:1:0|t"))
+assert(not prevLoot:IsEnabled() and nextLoot:IsEnabled())
+click(nextLoot)
+assert(visibleText("Objetos 4–5 de 5") and visibleText("Test D") and visibleText("Test E"))
+assert(visibleText("sin venta") and visibleText("sin valorar") and not visibleText("Test C"))
+assert(prevLoot:IsEnabled() and not nextLoot:IsEnabled() and addon.session.live()==activeTotals)
+click(prevLoot)
+assert(visibleText("Objetos 1–3 de 5") and receiptEntry.loot[1].totalCopper==130)
 -- Only this character's stored runs are paginated, with stable ties and an intact receipt.
 local runs = TuFarmeoForeverDB.sessions["Otra ruta"]
 for i = 1, 10 do
@@ -572,6 +598,8 @@ for _, row in ipairs(historyPanel.children) do
 end
 click(assert(missingRouteRow))
 assert(not historyMap:IsVisible())
+assert(not prevLoot:IsVisible() and not nextLoot:IsVisible() and not visibleText("Test A"))
+assert(visibleText("Sin detalle de objetos para esta sesión."))
 UIParent:SetSize(1000, 800)
 SlashCmdList.TUFARMEOFOREVER("historial")
 assert(historyPanel.scale == 1 and historyMap:IsVisible())
