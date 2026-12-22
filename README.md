@@ -21,6 +21,7 @@ Open `/tf top` for farms at your level or `/tf materials` to compare gathering r
 ## Uso básico
 
 - Pulsa el icono del minimapa para abrir **Top farmeos**, **Materiales**, **Buscar farmeos** o **Historial**. También puedes usar `/tf`, `/tf top`, `/tf materiales` y `/tf buscar`.
+- En **Top**, usa **Fijar** para guardar una ruta o sector y encuéntralo en **Favoritas**. La pestaña respeta tu nivel, búsqueda y filtros. Pulsa **Fijada** para quitarla.
 - En el mapa, pasa el cursor por una zona para ver detalles; selecciónala para abrir su ficha o centrar el mapa.
 - Inicia una sesión desde una ruta para registrar monedas y botín. El HUD separa las monedas del valor estimado del botín. Pulsa **Compactar** para reducirlo o abre **Historial** para comparar sesiones por ruta.
 - En la casa de subastas, pulsa **Actualizar precios · Tu Farmeo Forever**. En Top, usa la rueda sobre una ruta para recorrer su botín y comparar precios unitarios.

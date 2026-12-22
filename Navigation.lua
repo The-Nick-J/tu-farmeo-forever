@@ -244,11 +244,16 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
     return results, ranked
 end
 
+-- Sector favorites are independent: two map sectors of one route need not share a pin.
+local function favoriteKey(entry)
+    return entry.spot.id .. ":" .. tostring(entry.areaIndex or 0)
+end
+
 -- Filter the already ranked results without recalculating AH data while typing.
-function navigation.filterTop(entries, query, ratedOnly, evidence)
+function navigation.filterTop(entries, query, ratedOnly, evidence, favorites)
     local normalize = addon.catalog.normalize
     local words, filtered, rated = {}, {}, 0
-    local counts = {all = 0, personal = 0, estimate = 0}
+    local counts = {all = 0, personal = 0, estimate = 0, favorites = 0}
     for word in normalize(query):gmatch("%S+") do words[#words+1] = word end
     for _, entry in ipairs(entries) do
         local match = entry.total ~= nil or not ratedOnly
@@ -265,7 +270,9 @@ function navigation.filterTop(entries, query, ratedOnly, evidence)
             local kind = entry.total ~= nil and (entry.personal and "personal" or "estimate")
             counts.all = counts.all + 1
             if kind then counts[kind] = counts[kind] + 1 end
-            if not evidence or evidence == "all" or kind == evidence then
+            local favorite = favorites and favorites[favoriteKey(entry)] == true
+            if favorite then counts.favorites = counts.favorites + 1 end
+            if not evidence or evidence == "all" or kind == evidence or evidence == "favorites" and favorite then
                 filtered[#filtered+1] = entry
                 if kind then rated = rated + 1 end
             end
@@ -408,8 +415,10 @@ function navigation.setup(spots, ui, actions)
         local level, page, followPlayer, includeProfessions, ratedOnly = playerLevel(), 1, true, false, false
         local ranked, marketRevision, sessionRevision
         local evidence, evidenceTabs = "all", {}
+        local favorites = actions.topFavorites or {}
         local tabDefinitions = {
-            {"all", L("Todas"), 18}, {"personal", L("Mi historial"), 194}, {"estimate", L("Estimaciones"), 370},
+            {"all", L("Todas"), 18}, {"personal", L("Mi historial"), 149},
+            {"estimate", L("Estimaciones"), 280}, {"favorites", L("Favoritas"), 411},
         }
         local prev, nextPage
         local empty = label(top, "GameFontHighlight", 24, -235, 506)
@@ -446,6 +455,9 @@ function navigation.setup(spots, ui, actions)
                         row.accent:SetColorTexture(.32, .43, .56, 1)
                         row.combat:SetTextColor(.65, .74, .84)
                     end
+                    local pinned = favorites[favoriteKey(entry)] == true
+                    row.pinButton:SetText(pinned and L("Fijada") or L("Fijar"))
+                    if pinned then row.pinButton:LockHighlight() else row.pinButton:UnlockHighlight() end
                     row.mapButton:SetEnabled(finite(entry.spot.map) and entry.spot.map > 0)
                     if entry.total then
                         local enemies = entry.enemies
@@ -513,7 +525,7 @@ function navigation.setup(spots, ui, actions)
                 end
                 fitTop()
             end
-            results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence)
+            results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence, favorites)
             for _, tab in ipairs(tabDefinitions) do
                 local key, caption = tab[1], tab[2]
                 local widget = evidenceTabs[key]
@@ -527,6 +539,7 @@ function navigation.setup(spots, ui, actions)
                     and L("No hay sesiones tuyas para esta búsqueda.\nPrueba otra zona o cambia a Todas.")
                     or L("Todavía no hay sesiones tuyas elegibles.\nPrueba Estimaciones para elegir una ruta y medirla."))
                 or evidence == "estimate" and L("No hay estimaciones con estos filtros.\nCambia a Todas para ver las demás rutas.")
+                or evidence == "favorites" and L("No hay favoritas con estos filtros.\nUsa Fijar en Todas o cambia el nivel o la búsqueda.")
                 or hasTerms and L("No hay coincidencias con esta búsqueda.\nPrueba otra zona o quita un filtro.")
                 or ratedOnly and L("No hay rutas con oro/h.\nDesactiva el filtro para ver las demás.")
                 or L("No hay farmeos en solitario con estos requisitos.\nPrueba otro nivel o incluye profesiones."))
@@ -535,7 +548,7 @@ function navigation.setup(spots, ui, actions)
         end
         for _, tab in ipairs(tabDefinitions) do
             local key, caption, x = tab[1], tab[2], tab[3]
-            evidenceTabs[key] = headerButton(caption, 166, x, 128, function()
+            evidenceTabs[key] = headerButton(caption, 125, x, 128, function()
                 if evidence == key then return end
                 evidence, page = key, 1
                 refilter()
@@ -620,10 +633,10 @@ function navigation.setup(spots, ui, actions)
             row.number:SetJustifyH("CENTER")
             row.title = label(row, "GameFontHighlight", 36, -7, 327)
             row.title:SetMaxLines(1)
-            row.sub = label(row, "GameFontHighlightSmall", 36, -24, 327)
+            row.sub = label(row, "GameFontHighlightSmall", 36, -24, 270)
             row.sub:SetMaxLines(1)
             row.sub:SetTextColor(.71,.76,.83)
-            row.combat = label(row, "GameFontHighlightSmall", 36, -40, 327)
+            row.combat = label(row, "GameFontHighlightSmall", 36, -40, 270)
             row.combat:SetMaxLines(1)
             row.amount = label(row, "GameFontNormal", 371, -7, 136)
             row.amount:SetJustifyH("RIGHT")
@@ -649,6 +662,12 @@ function navigation.setup(spots, ui, actions)
             local function openHUD()
                 if row.entry and actions.select(row.entry.index, row.entry.areaIndex) ~= false then top:Hide() end
             end
+            row.pinButton = button(row, L("Fijar"), 55, 314, 5, function()
+                if not row.entry then return end
+                local key = favoriteKey(row.entry)
+                if favorites[key] then favorites[key] = nil else favorites[key] = true end
+                refilter()
+            end)
             row.mapButton = button(row, L("Mapa"), 60, 373, 5, mapRoute)
             row.hudButton = button(row, L("Abrir HUD"), 70, 437, 5, openHUD)
             row:SetScript("OnClick", guard(L("Abrir farmeo"), function(_, mouseButton)

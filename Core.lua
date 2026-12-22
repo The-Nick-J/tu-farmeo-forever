@@ -2010,6 +2010,7 @@ init:SetScript("OnEvent", guard(L("Inicio"), function(_, event, name)
             if hideTop then hideTop() end
             return openMaterialPanel(...)
         end
+        if type(db.topFavorites) ~= "table" then db.topFavorites = {} end
         showTop, addMinimapButton, showHelp, showJournal, hideTop = addon.navigation.setup(spots,
             {panel = panel, label = makeLabel, button = button, guard = guard},
             {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch, materials = showMaterials,
@@ -2027,6 +2028,7 @@ init:SetScript("OnEvent", guard(L("Inicio"), function(_, event, name)
                 end,
                 watchSession = function(callback) session.watchStatus(guard(L("Estado del menú"), callback)) end,
                 closeSearch = function() if search then search:Hide() end end,
+                topFavorites = db.topFavorites,
                 combatHistory = function() return db.sessions, playerCharacter(), session.revision end,
                 personalRate = function(spot, level, class)
                     return session.personalRate(db.sessions, spot.id, playerCharacter(), level, class)
