@@ -617,6 +617,12 @@ TuFarmeoForeverLocalCatalog = {
         target = "Busca a los Greater Rock Elementals al suroeste (15, 87 aprox.). No los mezcles con el campamento menor.",
         loot = "Elemental Earth, Core of Earth", materialNPCs = {2736},
     },
+    {
+        id = "material-badlands-sur", map = 1418, materialOnly = true,
+        name = "Sur · Elementales de roca", zone = "Tierras Inhóspitas",
+        target = "Caza los Rock Elementals del campamento sur (43, 81 aprox.).",
+        loot = "Elemental Earth, Deeprock Salt", materialNPCs = {92},
+    },
     -- Reported skinning events, not ordinary loot. Coords refer to observed kills of the NPC.
     {
         id = "material-cuero-barrens", map = 1413, materialOnly = true,

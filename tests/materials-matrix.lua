@@ -26,22 +26,21 @@ end
 
 local ranks=0
 for _,item in ipairs(materials.catalog) do
-    local prior={}
     for level=1,60 do
         local rows,leads=materials.rank(spots,item[1],context(level,0,nil,3600,2400))
         local seen,scores={},math.huge
         for _,row in ipairs(rows) do
             assert(row.rankScore<=scores and row.units>0 and not row.blocked)
             assert(not row.group and not seen[row.spot.id])
-            if row.basis=="combat" then
-                assert(level+3>=row.mobLevel and row.kills<=100)
-                assert(row.units+1e-9 >= (prior[row.spot.id] or 0),"higher level should not reduce fixed-catalog combat rate")
-                prior[row.spot.id]=row.units
-            end
             if row.point then assert(row.point[1]>=0 and row.point[1]<=1 and row.point[2]>=0 and row.point[2]<=1) end
             seen[row.spot.id],scores=true,row.rankScore
         end
-        for _,row in ipairs(leads) do assert(not seen[row.spot.id]);seen[row.spot.id]=true end
+        for _,row in ipairs(leads) do
+            assert(not seen[row.spot.id]); seen[row.spot.id] = true
+            if row.basis=="combatEvidence" then
+                assert(level+3>=row.mobLevel and row.drop>0 and row.units==nil and row.kills==nil)
+            end
+        end
         ranks=ranks+1
     end
 end

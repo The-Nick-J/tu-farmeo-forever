@@ -346,7 +346,7 @@ boot("other")
 assert(not session.running() and not savedState.activeSession and #history.cambio == 1)
 assert(history.cambio[1].character == "fixture" and history.cambio[1].coinsCopper == 10000)
 local gph, count, seconds = session.personalRate(history, "cambio", "fixture", 38)
-assert(gph == 6 and count == 1 and seconds == 600)
+assert(gph == nil and count == 0 and seconds == 0, "legacy receipt is not a verified solo measurement")
 print("OK: oro/h en unidades correctas, recarga sin tiempo desconectado, historial al expirar o cambiar de personaje")
 
 boot("fixture")

@@ -145,23 +145,13 @@ function navigation.mapAction(prepare, report)
 end
 
 
-local function estimatedPace(reference, margin)
-    -- The reference is a ceiling for the estimate. The upper enemy level avoids assuming an easy mix.
-    local deficit = math.max(0, 6 - margin)
-    local activePace = reference / (1 + .075 * deficit + .04 * math.max(0, 4 - margin) ^ 2)
-    local recovery = math.min(.65, .02 + .025 * deficit + .025 * math.max(0, 3 - margin) ^ 2)
-    return activePace * (1 - recovery), recovery
-end
-
 function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessions, character, personalRate,
     includeProfessions, isCrowded, professionStatus)
-    local results, unscored = {}, {}
+    local results = {}
     local starterLimit = addon.access and addon.access.starter and (addon.access.limit or 20)
     for index, spot in ipairs(spots) do
         local enemies = levels[spot.id]
         local areas = enemies and enemies.areas
-        local firstArea, lastArea = areas and 1 or 0, areas and #areas or 0
-        if firstArea == 0 then firstArea, lastArea = 0, 0 end
         local minimum = spot.minLevel or 0
         local visible = not spot.materialOnly and minimum <= level and (not starterLimit or minimum <= starterLimit)
         local routeValue = visible and estimate(spot) or nil
@@ -175,73 +165,95 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
             and not (enemies and enemies.elite)
             and (not spot.recommendedClass or spot.recommendedClass == class)
             and (not spot.minItemLevel or itemLevel and itemLevel >= spot.minItemLevel) then
-            -- Personal history belongs to the route, never to an arbitrary sector.
-            local personalGPH, personalCount, personalSeconds
-            if personalRate and firstArea == 0 then
-                personalGPH, personalCount, personalSeconds = personalRate(spot, level, class)
-            end
-            local hasPersonal = finite(personalGPH) and personalGPH >= 0 and finite(personalCount)
-                and personalCount > 0 and finite(personalSeconds) and personalSeconds > 0
-            for areaIndex = firstArea, lastArea do
-                local area = areaIndex > 0 and areas[areaIndex]
-                local areaMinimum = area and area.min or (spot.areaMinLevels and spot.areaMinLevels[areaIndex]) or minimum
+            for n = 0, areas and #areas or 0 do
+                local areaIndex = n > 0 and n or nil
+                local area = areaIndex and areas[areaIndex]
                 local areaEnemies = area or enemies
+                local areaMinimum = area and area.min or (spot.areaMinLevels and spot.areaMinLevels[n]) or minimum
+                local hasLevels = areaEnemies and finite(areaEnemies.min) and finite(areaEnemies.max)
+                    and areaEnemies.min > 0 and areaEnemies.max >= areaEnemies.min
                 if areaMinimum <= level and (not starterLimit or areaMinimum <= starterLimit) then
-                    local value = area and routeModel and routeModel.areas and estimate(spot, areaIndex) or routeValue
+                    local value
+                    if not area then value = routeValue
+                    elseif routeModel and routeModel.areas and routeModel.areas[areaIndex] then value = estimate(spot, areaIndex) end
                     local model = value and value.model
-                    local entry = {index = index, spot = spot, enemies = areaEnemies, value = value,
-                        areaIndex = areaIndex > 0 and areaIndex or nil, areaName = area and L(area.name),
-                        requirement = requiresProfession, sample = model and (model.opened or model.sample),
-                        source = model and model.source, classic = model and model.classic or enemies and enemies.historical}
+                    local perKill = value and value.perKill
+                    local projected = perKill and (perKill.copper + perKill.vendor + perKill.auction)
+                    -- Support older third-party estimates, but only as value per action.
+                    if not perKill and model and finite(model.pace) and model.pace > 0 then
+                        projected = (value.copper + value.vendor + value.auction) / model.pace
+                    end
+                    local gph, count, seconds, fallback
+                    if personalRate then gph,count,seconds,fallback = personalRate(spot, level, class, areaIndex) end
+                    local personal = finite(gph) and gph >= 0 and finite(count) and finite(seconds)
+                        and count >= 2 and seconds >= 900
+                    local hasProgress = finite(count) and count > 0 and finite(seconds)
+                    local entry = {index=index, spot=spot, enemies=areaEnemies, value=value, areaIndex=areaIndex,
+                        areaName=area and L(area.name) or (areas and L("Ruta completa") or nil),
+                        groupKey=areas and spot.id or nil, requirement=requiresProfession,
+                        sample=model and (model.opened or model.sample),
+                        classic=model and model.classic == true or false,
+                        difficulty=hasLevels and level - areaEnemies.max <= 1 or false,
+                        crowded=isCrowded and isCrowded(spot.id) or false,
+                        personal=personal, sessions=count, personalSeconds=seconds, vendorFallback=fallback}
                     entry.professionUnknown = requiresProfession and includeProfessions and professionStatus
                         and professionStatus(spot.profession or "desuello") == nil
-                    entry.crowded = isCrowded and isCrowded(spot.id) or false
-                    local reference = model and model.pace
-                    local modelValue = model and (value.copper + value.vendor + value.auction)
-                    local hasLevels = areaEnemies and finite(areaEnemies.min) and finite(areaEnemies.max)
-                        and areaEnemies.min > 0 and areaEnemies.max >= areaEnemies.min
-                    local hasReference = finite(reference) and reference > 0
-                    local hasLoot = finite(modelValue) and modelValue > 0
-                    if hasPersonal then
-                        entry.total, entry.personal, entry.sessions, entry.personalSeconds = personalGPH, true, personalCount, personalSeconds
-                        entry.preliminary = personalSeconds < 300
-                        -- Compare gold/h inside each evidence band. A short or empty
-                        -- run must not displace every established route by default.
-                        entry.evidenceRank = personalGPH == 0 and 0 or (entry.preliminary and 1 or 2)
-                        entry.difficulty = hasLevels and level - areaEnemies.max <= 1
-                        results[#results + 1] = entry
-                    elseif hasLevels and hasReference and hasLoot then
-                        local margin = level - areaEnemies.max
-                        local pace, recovery = estimatedPace(reference, margin)
-                        entry.pace, entry.recovery = pace, recovery
-                        entry.total = modelValue / reference * pace
-                        local sample = entry.sample
-                        entry.unverified = not finite(sample) or sample <= 0
-                        entry.evidenceRank = entry.unverified and 0 or (sample >= 30 and 2 or 1)
-                        entry.difficulty = margin <= 1
-                        results[#results + 1] = entry
-                    else
-                        local loot = not model and L("Sin muestra de botín")
-                            or not hasReference and L("Ritmo de referencia pendiente")
-                            or not hasLoot and L("Valor del botín pendiente")
-                        if not hasLevels then entry.reason = L("Nivel enemigo sin confirmar") end
-                        if loot then entry.reason = entry.reason and (entry.reason .. " · " .. loot) or loot end
-                        unscored[#unscored + 1] = entry
+                    if personal then entry.total = gph end
+                    if hasLevels and finite(projected) and projected > 0 and (not areas or n > 0) then
+                        entry.perKill = projected
+                        entry.smallSample = not finite(entry.sample) or entry.sample < 30
+                    elseif not personal then
+                        entry.reason = not hasLevels and L("Nivel enemigo sin confirmar") or not model and L("Sin muestra de botín")
+                            or L("Valor del botín pendiente")
                     end
+                    -- A route-wide measurement has its own row, never three copies
+                    -- attributed to the camps; before starting one there is no extra row.
+                    if not areas or n > 0 or personal or hasProgress then results[#results + 1] = entry end
                 end
             end
         end
     end
     table.sort(results, function(a, b)
-        if a.crowded ~= b.crowded then return not a.crowded end
-        if a.evidenceRank ~= b.evidenceRank then return a.evidenceRank > b.evidenceRank end
-        if a.total ~= b.total then return a.total > b.total end
+        if a.personal ~= b.personal then return a.personal end
+        if a.personal and a.total ~= b.total then return a.total > b.total end
+        if (a.perKill ~= nil) ~= (b.perKill ~= nil) then return a.perKill ~= nil end
+        if a.perKill and b.perKill then
+            if not not a.classic ~= not not b.classic then return not a.classic end
+            if a.perKill ~= b.perKill then return a.perKill > b.perKill end
+        end
         if a.index == b.index then return (a.areaIndex or 0) < (b.areaIndex or 0) end
         return a.index < b.index
     end)
-    local ranked = #results
-    for _, entry in ipairs(unscored) do results[#results + 1] = entry end
-    return results, ranked
+    local measured = 0
+    for _, entry in ipairs(results) do if entry.personal then measured = measured + 1 end end
+    return results, measured
+end
+
+function navigation.groupTop(entries, expanded)
+    local groups, ordered = {}, {}
+    for _, entry in ipairs(entries) do
+        if entry.groupKey then
+            local group = groups[entry.groupKey]
+            if not group then
+                group = {group=true, groupKey=entry.groupKey, spot=entry.spot, members={}}
+                groups[entry.groupKey] = group
+                ordered[#ordered+1] = group
+            end
+            group.members[#group.members+1] = entry
+        else ordered[#ordered+1] = entry end
+    end
+    local visible = {}
+    for _, entry in ipairs(ordered) do
+        if not entry.group then visible[#visible+1] = entry
+        elseif #entry.members == 1 then visible[#visible+1] = entry.members[1]
+        else
+            visible[#visible+1] = entry
+            if expanded[entry.groupKey] then
+                for _, member in ipairs(entry.members) do visible[#visible+1] = member end
+            end
+        end
+    end
+    return visible
 end
 
 -- Sector favorites are independent: two map sectors of one route need not share a pin.
@@ -267,14 +279,17 @@ function navigation.filterTop(entries, query, ratedOnly, evidence, favorites)
             end
         end
         if match then
-            local kind = entry.total ~= nil and (entry.personal and "personal" or "estimate")
+            local personal = entry.personal or (entry.sessions or 0) > 0
+            local estimate = not entry.personal and entry.perKill ~= nil
             counts.all = counts.all + 1
-            if kind then counts[kind] = counts[kind] + 1 end
+            if personal then counts.personal = counts.personal + 1 end
+            if estimate then counts.estimate = counts.estimate + 1 end
             local favorite = favorites and favorites[favoriteKey(entry)] == true
             if favorite then counts.favorites = counts.favorites + 1 end
-            if not evidence or evidence == "all" or kind == evidence or evidence == "favorites" and favorite then
+            if not evidence or evidence == "all" or evidence == "personal" and personal or evidence == "estimate" and estimate
+                or evidence == "favorites" and favorite then
                 filtered[#filtered+1] = entry
-                if kind then rated = rated + 1 end
+                if entry.total ~= nil then rated = rated + 1 end
             end
         end
     end
@@ -413,7 +428,9 @@ function navigation.setup(spots, ui, actions)
 
         local rows, allResults, results = {}, {}, {}
         local level, page, followPlayer, includeProfessions, ratedOnly = playerLevel(), 1, true, false, false
-        local ranked, marketRevision, sessionRevision
+        local ranked, visibleCount, marketRevision, sessionRevision
+        local expandedGroups = {}
+        local refilter
         local evidence, evidenceTabs = "all", {}
         local favorites = actions.topFavorites or {}
         local tabDefinitions = {
@@ -429,7 +446,7 @@ function navigation.setup(spots, ui, actions)
             page = math.min(page, pages)
             prev:SetEnabled(page > 1)
             nextPage:SetEnabled(page < pages)
-            footer:SetText(#results > 0 and L("%d / %d · %d rutas · %d con oro/h"):format(page,pages,#results,ranked) or "")
+            footer:SetText(#results > 0 and L("%d / %d · %d resultados · %d medidos"):format(page,pages,visibleCount,ranked) or "")
             for i, row in ipairs(rows) do
                 local active = row.entry and row.showLoot and hover.owns(row)
                 if row.entry then hover.hide(row) end
@@ -437,55 +454,61 @@ function navigation.setup(spots, ui, actions)
                 local entry = results[rank]
                 if active and entry and (row.entry.spot ~= entry.spot or row.entry.areaIndex ~= entry.areaIndex) then row.lootPage = 1 end
                 row.entry = entry
-                if active and entry then row.showLoot() end
+                if active and entry and not entry.group then row.showLoot() end
                 row:SetShown(entry ~= nil)
                 if entry then
-                    local areaName = entry.areaName and entry.areaName:match("^(.-) · ") or entry.areaName
-                    row.title:SetText(entry.spot.name .. (areaName and (" · " .. areaName) or ""))
-                    if entry.crowded or entry.difficulty then
-                        row.accent:SetColorTexture(1, .54, .30, 1)
-                        row.combat:SetTextColor(1, .76, .48)
-                    elseif entry.personal and not entry.preliminary and entry.total > 0 then
-                        row.accent:SetColorTexture(.37, .86, .71, 1)
-                        row.combat:SetTextColor(.56, .92, .80)
-                    elseif entry.evidenceRank == 2 then
-                        row.accent:SetColorTexture(.96, .72, .32, 1)
-                        row.combat:SetTextColor(.92, .82, .64)
+                    row.pinButton:SetShown(not entry.group)
+                    row.mapButton:SetShown(not entry.group)
+                    row.hudButton:SetShown(not entry.group)
+                    row.groupButton:SetShown(entry.group == true)
+                    if entry.group then
+                        local open = expandedGroups[entry.groupKey]
+                        row.number:SetText(open and "−" or "+")
+                        row.title:SetText(entry.spot.name)
+                        row.sub:SetText(entry.spot.zone)
+                        row.combat:SetText(L("%d sectores o mediciones"):format(#entry.members))
+                        row.accent:SetColorTexture(.59,.70,.87,1)
+                        row.combat:SetTextColor(.71,.80,.94)
+                        row.amount:SetText("")
+                        row.groupButton:SetText(open and L("Ocultar sectores") or L("Ver sectores"))
                     else
-                        row.accent:SetColorTexture(.32, .43, .56, 1)
-                        row.combat:SetTextColor(.65, .74, .84)
-                    end
-                    local pinned = favorites[favoriteKey(entry)] == true
-                    row.pinButton:SetText(pinned and L("Fijada") or L("Fijar"))
-                    if pinned then row.pinButton:LockHighlight() else row.pinButton:UnlockHighlight() end
-                    row.mapButton:SetEnabled(finite(entry.spot.map) and entry.spot.map > 0)
-                    if entry.total then
+                        local areaName = entry.areaName and entry.areaName:match("^(.-) · ") or entry.areaName
+                        row.title:SetText(entry.spot.name .. (areaName and (" · " .. areaName) or ""))
                         local enemies = entry.enemies
                         local range = enemies and enemies.min and enemies.max and (enemies.min == enemies.max and tostring(enemies.max)
                             or ("%d–%d"):format(enemies.min, enemies.max)) or L("sin confirmar")
                         local flags = entry.crowded and L("Concurrido · ") or entry.difficulty and L("Exigente · ") or ""
                         local profession = entry.professionUnknown and L(" · Profesión pendiente")
                             or entry.requirement and L(" · Profesión") or ""
-                        local basis
-                        if entry.personal then
-                            basis = ("%s · %.1f min"):format(entry.preliminary and L("Tu dato preliminar") or L("Tu historial"),
-                                entry.personalSeconds / 60)
-                        else
-                            local sample = entry.unverified and (entry.classic and L("Classic sin muestra") or L("Sin muestra"))
-                                or entry.sample < 30 and L("Muestra pequeña") or L("Estimación")
-                            local partial = entry.value and entry.value.missing > 0 and L(" · Parcial") or ""
-                            basis = ("%s · %.0f %s/h%s"):format(sample, entry.pace,
-                                entry.value.model.skinning and L("desuellos") or L("bajas"), partial)
-                        end
-                        row.number:SetText(tostring(rank))
+                        local basis = entry.reason or ""
+                        local pinned = favorites[favoriteKey(entry)] == true
+                        row.pinButton:SetText(pinned and L("Fijada") or L("Fijar"))
+                        if pinned then row.pinButton:LockHighlight() else row.pinButton:UnlockHighlight() end
+                        row.mapButton:SetEnabled(finite(entry.spot.map) and entry.spot.map > 0)
                         row.sub:SetText(L("Nv. %s · %s%s"):format(range, entry.spot.zone, profession))
+                        if entry.personal then
+                            basis = L("Tu historial · %d sesiones · %.1f min"):format(entry.sessions, entry.personalSeconds/60)
+                            row.amount:SetText(L("%.2f oro/h"):format(entry.total):gsub("%.", addon.english and "." or ","))
+                            row.accent:SetColorTexture(.37,.86,.71,1)
+                            row.combat:SetTextColor(.56,.92,.80)
+                        elseif entry.perKill then
+                            basis = entry.classic and L("Classic · referencia histórica")
+                                or entry.smallSample and L("Forever · muestra pequeña") or L("Forever · cobertura parcial")
+                            local amount = L("~%.1f plata/baja")
+                            if entry.value.model.skinning then amount = L("~%.1f plata/desuello") end
+                            row.amount:SetText(amount:format(entry.perKill*100):gsub("%.", addon.english and "." or ","))
+                            row.accent:SetColorTexture(.96,.72,.32,1)
+                            row.combat:SetTextColor(.92,.82,.64)
+                        else
+                            row.amount:SetText(L("Sin tasa"))
+                            row.accent:SetColorTexture(.32,.43,.56,1)
+                            row.combat:SetTextColor(.65,.74,.84)
+                        end
+                        if not entry.personal and (entry.sessions or 0) > 0 then
+                            basis = addon.session.personalProgress(entry.sessions, entry.personalSeconds)
+                        end
+                        row.number:SetText(entry.personal and "✓" or entry.perKill and "≈" or "—")
                         row.combat:SetText(flags .. basis)
-                        row.amount:SetText((entry.personal and "" or "~") .. (L("%.2f oro/h"):format(entry.total):gsub("%.", addon.english and "." or ",")))
-                    else
-                        row.number:SetText("—")
-                        row.sub:SetText(entry.spot.zone)
-                        row.combat:SetText(entry.reason)
-                        row.amount:SetText(L("Sin oro/h"))
                     end
                 end
             end
@@ -501,7 +524,7 @@ function navigation.setup(spots, ui, actions)
             searchBox:SetText("")
             searchBox:SetFocus()
         end)
-        local function refilter()
+        refilter = function()
             local query = searchBox:GetText() or ""
             local hasTerms, counts
             material = actions.materials and addon.materialsUI.resolveMaterial(query) or nil
@@ -526,6 +549,11 @@ function navigation.setup(spots, ui, actions)
                 fitTop()
             end
             results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence, favorites)
+            visibleCount = #results
+            results = navigation.groupTop(results, expandedGroups)
+            source:SetText(evidence == "personal" and L("Mediciones en solitario · oro/h potencial")
+                or evidence == "estimate" and L("Valor por baja · Forever primero · sin ritmo medido")
+                or L("Primero oro/h medido · después valor por baja"))
             for _, tab in ipairs(tabDefinitions) do
                 local key, caption = tab[1], tab[2]
                 local widget = evidenceTabs[key]
@@ -563,8 +591,6 @@ function navigation.setup(spots, ui, actions)
                 market.estimate, sessions, character, actions.personalRate, includeProfessions,
                 actions.isCrowded, actions.professionStatus)
             marketRevision, sessionRevision = market.revision, currentSessionRevision
-            source:SetText((market.auctionatorAvailable() and L("Auctionator neto") or L("Precio de vendedor"))
-                .. L("   ·   Orden por confianza y oro/h   ·   ~ Estimación"))
             refilter()
         end
         refreshTop = refresh
@@ -641,7 +667,7 @@ function navigation.setup(spots, ui, actions)
             row.amount = label(row, "GameFontNormal", 371, -7, 136)
             row.amount:SetJustifyH("RIGHT")
             row.showLoot = guard(L("Detalle de Top farmeos"), function()
-                if not row.entry then return end
+                if not row.entry or row.entry.group then return end
                 local _, measured = actions.rate(row.entry.spot)
                 hover.show(row, row.entry.spot, row.entry.areaIndex, measured, false, row.entry)
             end)
@@ -655,23 +681,32 @@ function navigation.setup(spots, ui, actions)
             end
             row:SetScript("OnLeave", function() hover.hide(row) end)
             local function mapRoute()
-                if not row.entry or not finite(row.entry.spot.map) or row.entry.spot.map <= 0 then return end
+                if not row.entry or row.entry.group or not finite(row.entry.spot.map) or row.entry.spot.map <= 0 then return end
                 top:Hide()
                 actions.map(row.entry.spot, row.entry.areaIndex)
             end
             local function openHUD()
-                if row.entry and actions.select(row.entry.index, row.entry.areaIndex) ~= false then top:Hide() end
+                if row.entry and not row.entry.group and actions.select(row.entry.index, row.entry.areaIndex) ~= false then top:Hide() end
             end
             row.pinButton = button(row, L("Fijar"), 55, 314, 5, function()
-                if not row.entry then return end
+                if not row.entry or row.entry.group then return end
                 local key = favoriteKey(row.entry)
                 if favorites[key] then favorites[key] = nil else favorites[key] = true end
                 refilter()
             end)
             row.mapButton = button(row, L("Mapa"), 60, 373, 5, mapRoute)
             row.hudButton = button(row, L("Abrir HUD"), 70, 437, 5, openHUD)
+            local function toggleGroup()
+                if not row.entry or not row.entry.group then return end
+                local key = row.entry.groupKey
+                expandedGroups[key] = not expandedGroups[key]
+                refilter()
+            end
+            row.groupButton = button(row, L("Ver sectores"), 125, 381, 5, toggleGroup)
+            row.groupButton:Hide()
             row:SetScript("OnClick", guard(L("Abrir farmeo"), function(_, mouseButton)
-                if mouseButton == "LeftButton" then mapRoute()
+                if row.entry and row.entry.group and mouseButton == "LeftButton" then toggleGroup()
+                elseif mouseButton == "LeftButton" then mapRoute()
                 elseif mouseButton == "RightButton" then openHUD() end
             end))
             rows[i] = row
@@ -682,6 +717,7 @@ function navigation.setup(spots, ui, actions)
             elapsed = elapsed + delta
             if elapsed < .35 then return end
             elapsed = 0
+            if market.poll then market.poll() end
             local current = playerLevel()
             local _, _, currentSessionRevision = actions.combatHistory()
             if followPlayer and current ~= level and not levelBox:HasFocus() then
@@ -1032,8 +1068,9 @@ function navigation.setup(spots, ui, actions)
     end
 
     local settings, refreshSettings
+    local placeMinimapButton
     local function buildSettings()
-        settings = panel(UIParent, 424, 218, "TuFarmeoForeverSettings")
+        settings = panel(UIParent, 424, 270, "TuFarmeoForeverSettings")
         settings:SetFrameStrata("DIALOG")
         settings:SetPoint("CENTER")
         settings:EnableMouse(true)
@@ -1061,11 +1098,11 @@ function navigation.setup(spots, ui, actions)
         for _, option in ipairs({{"auto", auto, 168, 22}, {"es", "Español", 98, 198}, {"en", "English", 98, 304}}) do
             local key = option[1]
             local indicator = settings:CreateTexture(nil, "ARTWORK")
-            indicator:SetPoint("BOTTOMLEFT", option[4] + 5, 107)
+            indicator:SetPoint("BOTTOMLEFT", option[4] + 5, 159)
             indicator:SetSize(option[3] - 10, 2)
             indicator:SetColorTexture(.33, .91, .78, 1)
             indicators[key] = indicator
-            choices[key] = button(settings, option[2], option[3], option[4], 111, function() selectLanguage(key) end)
+            choices[key] = button(settings, option[2], option[3], option[4], 163, function() selectLanguage(key) end)
         end
         apply = button(settings, L("Aplicar y recargar"), 184, 120, 22, function()
             if selected == addon.language then return end
@@ -1078,7 +1115,17 @@ function navigation.setup(spots, ui, actions)
             local reload = ReloadUI or C_UI and C_UI.Reload
             if reload then reload() end
         end)
-        refreshSettings = function() selectLanguage(addon.language) end
+        accent(settings, 22, 163, 380, 1, .21, .27, .35)
+        label(settings, "GameFontHighlight", 22, -182, 160):SetText(L("Moneda del minimapa"))
+        button(settings, L("Restablecer posición"), 174, 228, 63, function()
+            TuFarmeoForeverDB.minimapDirection = nil
+            if placeMinimapButton then placeMinimapButton() end
+        end)
+        refreshSettings = function()
+            selectLanguage(addon.language)
+            local scale = math.min(1, (UIParent:GetWidth() - 16) / 424, (UIParent:GetHeight() - 16) / 270)
+            if scale > 0 then settings:SetScale(scale) end
+        end
     end
 
     function addon.openSettings()
@@ -1099,8 +1146,77 @@ function navigation.setup(spots, ui, actions)
         minimapButton = CreateFrame("Button", "TuFarmeoForeverMinimapButton", Minimap)
         minimapButton:SetSize(32, 32)
         minimapButton:SetFrameLevel(Minimap:GetFrameLevel() + 8)
-        minimapButton:SetPoint("CENTER", Minimap, "BOTTOMRIGHT", -18, 22)
+        minimapButton:SetClampedToScreen(true)
         minimapButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        minimapButton:RegisterForDrag("LeftButton")
+
+        local dragX, dragY, dragging, ignoreRelease
+        local function direction(x, y)
+            if not (finite(x) and finite(y)) then return end
+            local magnitude = math.sqrt(x * x + y * y)
+            if magnitude > .001 and magnitude < math.huge then return x / magnitude, y / magnitude end
+        end
+
+        -- Record a direction instead of a screen coordinate so the coin moves with
+        -- the minimap and follows its edge even after a size or UI scale change.
+        placeMinimapButton = function(x, y)
+            if not x then
+                local saved = TuFarmeoForeverDB.minimapDirection
+                if type(saved) == "table" then x, y = direction(saved.x, saved.y) end
+            end
+            if not x then x, y = -.8660254038, -.5 end -- lower left, away from native zoom
+            local width, height = Minimap:GetSize()
+            if not (finite(width) and finite(height) and width > 0 and height > 0) then return end
+            minimapButton:ClearAllPoints()
+            minimapButton:SetPoint("CENTER", Minimap, "CENTER", x * width / 2, y * height / 2)
+        end
+
+        local function cursorDirection()
+            local cx, cy = Minimap:GetCenter()
+            local scale = Minimap:GetEffectiveScale()
+            local width, height = Minimap:GetSize()
+            local x, y = GetCursorPosition()
+            if not (finite(cx) and finite(cy) and finite(scale) and scale > 0 and finite(x) and finite(y)
+                and finite(width) and finite(height) and width > 0 and height > 0) then return end
+            local dx, dy = x / scale - cx, y / scale - cy
+            if dx * dx + dy * dy < 16 then return end -- ignore the ambiguous center
+            return direction(dx / width, dy / height)
+        end
+        local function followCursor()
+            local x, y = cursorDirection()
+            if x then
+                dragX, dragY = x, y
+                placeMinimapButton(x, y)
+            end
+        end
+        minimapButton:SetScript("OnMouseDown", function(_, mouseButton)
+            -- The next real left press clears suppression, including on clients
+            -- that do not send OnClick when the previous drag ends.
+            if mouseButton == "LeftButton" then ignoreRelease = false end
+        end)
+        minimapButton:SetScript("OnDragStart", function(self, mouseButton)
+            if mouseButton and mouseButton ~= "LeftButton" then return end
+            if not (IsShiftKeyDown and IsShiftKeyDown()) then return end
+            dragging, ignoreRelease = true, true
+            if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            followCursor()
+            self:SetScript("OnUpdate", followCursor)
+        end)
+        minimapButton:SetScript("OnDragStop", function(self)
+            if not dragging then return end
+            followCursor()
+            if dragX then TuFarmeoForeverDB.minimapDirection = {x = dragX, y = dragY} end
+            dragging, dragX, dragY = false, nil, nil
+            self:SetScript("OnUpdate", nil)
+        end)
+        minimapButton:SetScript("OnHide", function(self)
+            if not dragging then return end
+            dragging, dragX, dragY = false, nil, nil
+            self:SetScript("OnUpdate", nil)
+            placeMinimapButton()
+        end)
+        Minimap:HookScript("OnSizeChanged", function() placeMinimapButton(dragX, dragY) end)
+        placeMinimapButton()
         local field = minimapButton:CreateTexture(nil, "BACKGROUND")
         field:SetSize(24, 24)
         field:SetPoint("CENTER")
@@ -1235,14 +1351,16 @@ function navigation.setup(spots, ui, actions)
             menu:Show()
         end
         addon.openMenu = openMenu
-        minimapButton:SetScript("OnClick", guard(L("Menú del minimapa"), function()
+        minimapButton:SetScript("OnClick", guard(L("Menú del minimapa"), function(_, mouseButton)
+            if ignoreRelease and (not mouseButton or mouseButton == "LeftButton") then return end
             if menu:IsShown() then menu:Hide() else openMenu() end
         end))
         minimapButton:SetScript("OnEnter", function(self)
-            if menu:IsShown() or not GameTooltip then return end
+            if dragging or menu:IsShown() or not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:SetText("Tu Farmeo Forever", 1, .78, .42)
             GameTooltip:AddLine(L("Clic para abrir el panel principal"), .84, .82, .77)
+            GameTooltip:AddLine(L("Shift + arrastrar para mover"), .65, .86, .96)
             GameTooltip:Show()
         end)
         minimapButton:SetScript("OnLeave", function(self)

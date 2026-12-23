@@ -366,11 +366,11 @@ SlashCmdList.TUFARMEOFOREVER("materiales pano de seda")
 local materialsPanel = assert(TuFarmeoForeverMaterials)
 assert(materialsPanel:IsShown() and findLabel(materialsPanel, "escaneo de hoy"))
 assert(findLabel(materialsPanel, addon.money(1234, 12, false)))
-assert(findLabel(materialsPanel, "~49.0 u/h") and findLabel(materialsPanel, "40 % obs."))
+assert(findLabel(materialsPanel, "0.50 u/baja") and findLabel(materialsPanel, "40 % obs."))
 unitPrice = 3000
 addon.market.invalidate()
 materialsPanel.scripts.OnUpdate(materialsPanel,.6)
-assert(findLabel(materialsPanel, addon.money(3000, 12, false)) and findLabel(materialsPanel, "~13.96 oro/h"))
+assert(findLabel(materialsPanel, addon.money(3000, 12, false)) and not findLabel(materialsPanel, "oro/h neto"))
 local matCard
 for _, row in ipairs(materialsPanel.children) do
     if type(row.route)=="table" and row.route.spot.id=="Sin contorno" then matCard=row end
@@ -389,7 +389,7 @@ SlashCmdList.TUFARMEOFOREVER("materiales 4306")
 Auctionator.API.v1.GetAuctionAgeByItemID=function() return 4 end
 addon.market.invalidate()
 materialsPanel.scripts.OnUpdate(materialsPanel,.55)
-assert(findLabel(materialsPanel,"(antiguo)") and findLabel(materialsPanel,"sin oro/h de AH"))
+assert(findLabel(materialsPanel,"(antiguo)") and findLabel(materialsPanel,"sin oro/h medido"))
 assert(not findLabel(materialsPanel,"oro/h neto"))
 io.write("OK: búsqueda vacía, ID numérico y precio antiguo sin valoración de AH\n")
 

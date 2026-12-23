@@ -123,7 +123,8 @@ local function metric(title, amountGold, path, x, top, width)
 end
 
 local function marketBlock(top, width, spot, area, rank)
-    local estimate = rank and rank.value or addon.market.estimate(spot, area)
+    local estimate
+    if rank then estimate = rank.value else estimate = addon.market.estimate(spot, area) end
     local inner = width - padding * 2
     if rank and rank.personal then
         local note = rank.preliminary and L("TU DATO PRELIMINAR") or L("TU HISTORIAL")
@@ -134,11 +135,15 @@ local function marketBlock(top, width, spot, area, rank)
             palette.gold, padding + 24, top, inner - 24) + 8
         top = top + label(L("%d sesiones · %.1f min activos · Botín revalorizado"):format(rank.sessions,
             rank.personalSeconds / 60), "GameFontHighlightSmall", palette.muted, padding, top, inner) + 8
+        if (rank.vendorFallback or 0) > 0 then
+            top = top + label(L("Incluye botín a vendedor por falta de AH"), "GameFontHighlightSmall",
+                palette.warning, padding, top, inner) + 4
+        end
         return rule(top, width)
     end
     if not estimate then return top end
     local model = estimate.model
-    if not model or (estimate.known == 0 and estimate.copper <= 0) then
+    if not model or (estimate.known == 0 and (not estimate.perKill or estimate.perKill.copper <= 0) and estimate.copper <= 0) then
         top = top + label(model and L("Precios de botín pendientes") or L("Botín sin muestra pública"),
             "GameFontNormal", palette.warning, padding, top, inner) + 6
         for i, quote in ipairs(estimate.quotes or {}) do
@@ -150,40 +155,63 @@ local function marketBlock(top, width, spot, area, rank)
         return top + 3
     end
 
-    local adjusted = rank and rank.pace and model.pace and model.pace > 0
-    local factor = adjusted and rank.pace / model.pace or 1
-    local total = (estimate.copper + estimate.vendor + estimate.auction) * factor
-    local reference = model.classic and "CLASSIC 1.12" or "FOREVER"
-    reference = reference .. (adjusted and L("   ·   AJUSTADO AL NIVEL") or L("   ·   REFERENCIA"))
-    top = top + label(reference, "GameFontNormalSmall", model.classic and palette.warning or palette.accent,
+    local per = estimate.perKill
+    if not per and type(model.pace) == "number" and model.pace > 0 then
+        per = {copper=estimate.copper/model.pace, vendor=estimate.vendor/model.pace, auction=estimate.auction/model.pace}
+    end
+    if not per then return top end
+    local source = (model.classic or rank and rank.classic) and "CLASSIC 1.12" or "FOREVER"
+    top = top + label(source .. L(" · COBERTURA PARCIAL"), "GameFontNormalSmall",
+        (model.classic or rank and rank.classic) and palette.warning or palette.accent, padding, top, inner) + 5
+    local valueLabel = model.skinning and L("≈ %.1f plata/desuello") or L("≈ %.1f plata/baja")
+    top = top + label(valueLabel:format((per.copper + per.vendor + per.auction)*100),
+        "GameFontNormalLarge", palette.gold, padding, top, inner) + 6
+    top = top + label(L("Sin oro/h hasta medir el ritmo"), "GameFontHighlightSmall", palette.muted,
         padding, top, inner) + 5
-    icon(icons.coin, padding, top + 2, 18)
-    top = top + label("≈ " .. amount(total) .. L(" oro/h potencial"), "GameFontNormalLarge", palette.gold,
-        padding + 24, top, inner - 24) + 9
-
-    local cell = (inner - 12) / 3
-    metric(L("Monedas"), estimate.copper * factor, icons.coin, padding, top, cell)
-    metric(L("Vendedor"), estimate.vendor * factor, icons.vendor, padding + cell + 6, top, cell)
-    metric(L("Subasta neta"), estimate.auction * factor, icons.auction, padding + (cell + 6) * 2, top, cell)
-    top = top + 50
-
-    local pace = ("%.0f %s/h"):format(adjusted and rank.pace or model.pace, model.skinning and L("desuellos") or L("bajas"))
     local sample = model.opened or model.sample
-    local basis = model.classic and L("Sin muestra de Forever")
-        or sample and sample > 0 and L("%d saqueos%s"):format(sample, sample < 30 and L(" · muestra pequeña") or "")
-        or L("Sin muestra confirmada")
-    top = top + label(pace .. (adjusted and L(" · %.0f%% recuperación"):format(rank.recovery * 100) or L(" de referencia")) .. " · " .. basis,
+    if sample and sample > 0 then
+        local count = model.opened and L("%d cadáveres abiertos") or L("%d observaciones")
+        top = top + label(count:format(sample), "GameFontHighlightSmall", palette.muted, padding, top, inner) + 4
+    end
+    top = top + label(L("Por baja: %s p monedas · %s p vendedor · %s p AH"):format(
+        amount(per.copper*100), amount(per.vendor*100), amount(per.auction*100)),
         "GameFontHighlightSmall", palette.muted, padding, top, inner) + 4
-
-    local flags = {}
-    if estimate.missing > 0 then flags[#flags + 1] = L("%d sin precio · parcial"):format(estimate.missing) end
-    if rank and rank.difficulty then flags[#flags + 1] = L("Combate exigente") end
-    if rank and rank.crowded then flags[#flags + 1] = L("Zona concurrida") end
-    if model.skinning then flags[#flags + 1] = L("Requiere Desuello") end
-    if model.containers then flags[#flags + 1] = L("Incluye almejas") end
-    if #flags > 0 then
-        top = top + label(table.concat(flags, "   ·   "), "GameFontHighlightSmall", palette.warning,
-            padding, top, inner) + 4
+    if rank and type(rank.sessions) == "number" and type(rank.personalSeconds) == "number" and addon.session then
+        top = top + label(addon.session.personalProgress(rank.sessions, rank.personalSeconds) .. L(" · mínimo 5 min por sesión"),
+            "GameFontHighlightSmall", palette.accent, padding, top, inner) + 4
+    end
+    local known = {}
+    for _, item in ipairs(estimate.items or {}) do known[#known+1] = item end
+    table.sort(known, function(a,b)
+        local av = (a.units or 0) * (a.unit or 0)
+        local bv = (b.units or 0) * (b.unit or 0)
+        if av == bv then return a.id < b.id end
+        return av > bv
+    end)
+    local best, fallback, omitted = {}, {}, {}
+    for _, item in ipairs(known) do
+        local name = addon.lootNames.name(item.id) or ("#" .. item.id)
+        if #best < 3 and (item.unit or 0) > 0 then best[#best+1] = name end
+        if item.tradeable and item.quote and item.quote.status ~= "current" then fallback[#fallback+1] = name end
+    end
+    for _, id in ipairs(model.coverageFocus or {}) do
+        omitted[#omitted+1] = addon.lootNames.name(id) or ("#" .. id)
+    end
+    local function list(values)
+        if #values <= 3 then return table.concat(values, ", ") end
+        local rest = #values - 3
+        return table.concat(values, ", ", 1, 3) .. (" +%d"):format(rest)
+    end
+    if #best > 0 then
+        top = top + label(L("Mayor aporte: ") .. list(best), "GameFontHighlightSmall", palette.accent, padding, top, inner) + 4
+    end
+    if #fallback > 0 then
+        top = top + label(L("Sin cotización AH utilizable: ") .. list(fallback), "GameFontHighlightSmall",
+            palette.warning, padding, top, inner) + 4
+    end
+    if #omitted > 0 then
+        top = top + label(L("Sin tasa suficiente: ") .. list(omitted), "GameFontHighlightSmall",
+            palette.warning, padding, top, inner) + 4
     end
     return top + 5, model, estimate.auction > 0
 end
@@ -222,10 +250,12 @@ local function lootTable(source, spot, area, top, width)
     label(L("Vendedor"), "GameFontNormalSmall", palette.muted, right-85, top, 85, "RIGHT")
     top = top + 17
     for i = (page-1)*size+1, math.min(page*size,#ids) do
-        local name, art, price, vendor, status = addon.market.lootPrice(ids[i])
+        local name, art, price, vendor, status, _, quote = addon.market.lootPrice(ids[i])
         borderedIcon(art or icons.loot, padding, top, 22)
         local h = label(name, "GameFontHighlightSmall", palette.text, padding+27, top+4, right-padding-212)
-        local a = label(price and unitPrice(price) or status=="not_current" and L("Antiguo") or "—",
+        local age = quote and quote.age
+        local a = label(price and (unitPrice(price) .. (type(age) == "number" and L(" · %dd"):format(age) or ""))
+            or (status=="not_current" or status=="stale") and L("Antiguo") or "—",
             "GameFontHighlightSmall", palette.accent, right-182, top+4, 94, "RIGHT")
         local v = label(unitPrice(vendor), "GameFontHighlightSmall", palette.text, right-85, top+4, 85, "RIGHT")
         top = top + math.max(26,h+8,a+8,v+8)

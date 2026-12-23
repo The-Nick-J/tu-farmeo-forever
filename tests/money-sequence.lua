@@ -1,5 +1,5 @@
 local frames, _, advance = dofile("tests/support/fake-ui.lua")
-local addon, history, balance = {market = {revision = 0}}, {}, 1000
+local addon, history, balance = {market = {revision = 0, poll = function() end}}, {}, 1000
 function GetMoney() return balance end
 function GetServerTime() return 100000 + GetTime() end
 LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE = "%s", "%sx%d"
@@ -33,7 +33,7 @@ change(500) -- No third distinct loot line.
 advance(59.85)
 local entry = session.stop()
 assert(entry.coinsCopper == 30 and entry.skipped == 0)
-assert(math.abs(session.personalRate(history, "rapid", "solo", 42) - .18) < .00001)
+assert(math.abs(session.recap(entry).goldPerHour - .18) < .00001)
 
 session.start("merged")
 notice(3)

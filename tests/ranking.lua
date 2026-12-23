@@ -59,10 +59,11 @@ NewTicker = function(interval, callback, iterations)
     return ticker
 end }
 function GetTime() return now end
+function GetServerTime() return 100000 + now end
 function GetCursorPosition() return 512, 384 end
 function GetAverageItemLevel() return 25, 24 end
 
-local price, age, auctionUpdate = 1400, 1
+local price, age, auctionUpdate = 600, 1
 local exact, hasLink = true, true
 local link = "item:123:0:0:0:0:0:0:0"
 C_Item = {GetItemInfo = function(id)
@@ -142,38 +143,25 @@ local function at(level, sessions)
 end
 
 local row35, count35 = at(35)
-assert(count35 == 2 and row35[1].spot == easy and row35[3].spot.id == "Sin nivel")
+assert(count35 == 0 and row35[1].spot == easy)
 local row38, count38 = at(38, TuFarmeoForeverDB.sessions)
 local row39, count39 = at(39)
 local row45, count45 = at(45)
-local measured39 = at(39, TuFarmeoForeverDB.sessions)
-assert(measured39[1].spot == hard and measured39[1].pace == row39[1].pace and not measured39[1].sessions)
-assert(count38 == 3 and count39 == 3 and count45 == 3)
+assert(count38 == 0 and count39 == 0 and count45 == 0)
 assert(row38[1].spot == easy and row38[2].spot == hard and row38[2].difficulty)
-local hardWithoutRecovery = row38[2].total / (1 - row38[2].recovery)
-assert(hardWithoutRecovery > row38[1].total)
-assert(row39[1].spot == hard and row45[1].spot == hard and row45[1].total > row39[1].total)
-assert(row38[2].sessions == nil and row38[2].recovery > row38[1].recovery)
-assert(#row38 == 7 and row38[4].reason == "Nivel enemigo sin confirmar")
-assert(row38[5].reason == "Sin muestra de botín")
-assert(row38[6].reason == "Valor del botín pendiente")
-assert(row38[7].reason == "Ritmo de referencia pendiente")
+assert(row39[1].spot == easy and row45[1].spot == easy and row45[1].perKill == row39[1].perKill)
+assert(#row38 == 7 and row38[3].perKill == .045 and row38[3].total == nil)
+assert(row38[5].reason == "Nivel enemigo sin confirmar")
+assert(row38[6].reason == "Sin muestra de botín")
+assert(row38[7].reason == "Valor del botín pendiente")
+for _, row in ipairs(row38) do assert(row.total == nil and row.pace == nil) end
 local filter = addon.navigation.filterTop
 local query, rated = filter(row38,"facil linen",false)
-assert(#query==1 and rated==1 and query[1]==row38[1])
+assert(#query==1 and rated==0 and query[1]==row38[1])
 query, rated = filter(row38,"",true)
-assert(#query==count38 and rated==count38 and query[2]==row38[2])
+assert(#query==0 and rated==0)
 query, rated = filter({{spot=easy, total=0},{spot=hard}},"",true)
 assert(#query==1 and rated==1 and query[1].total==0)
-
-for _, sample in ipairs({{35, row35}, {38, row38}, {39, row39}, {45, row45}}) do
-    local first, second = sample[2][1], sample[2][2]
-    print(("Nivel %d | %s %.2f | %s"):format(sample[1], first.spot.id, first.total,
-        second.total and ("%s %.2f"):format(second.spot.id, second.total) or "una ruta con puntaje"))
-end
-
-print(("Nivel 38 sin pausas para la ruta difícil | Difícil %.2f > Fácil %.2f"):format(
-    hardWithoutRecovery, row38[1].total))
 
 local function child(parent, kind, text)
     for _, element in ipairs(parent.children) do
@@ -188,7 +176,7 @@ for _, element in ipairs(top.children) do
     if element.kind == "Button" and element.entry then firstRow = element; break end
 end
 assert(firstRow and firstRow.title:GetText() == easy.id)
-assert(firstRow.combat:GetText():find("Estimación", 1, true))
+assert(firstRow.combat:GetText():find("cobertura parcial", 1, true))
 firstRow.scripts.OnEnter(firstRow)
 local card = assert(TuFarmeoForeverHoverCard)
 assert(card:IsShown() and child(card, "FontString", "Paño de lino"))
@@ -202,7 +190,7 @@ firstRow.scripts.OnLeave(firstRow)
 local levelBox = assert(child(top, "EditBox"))
 levelBox:SetText("45")
 levelBox.scripts.OnEnterPressed(levelBox)
-assert(firstRow.title:GetText() == hard.id)
+assert(firstRow.title:GetText() == easy.id)
 levelBox:SetText("38")
 levelBox.scripts.OnEnterPressed(levelBox)
 assert(firstRow.title:GetText() == easy.id)
@@ -210,7 +198,7 @@ assert(firstRow.title:GetText() == easy.id)
 price = 2500
 auctionUpdate()
 top.scripts.OnUpdate(top, .4)
-assert(firstRow.title:GetText() == hard.id and firstRow.amount:GetText() == "~10,64 oro/h")
+assert(firstRow.title:GetText() == hard.id and firstRow.amount:GetText() == "~24,4 plata/baja")
 age = 4
 auctionUpdate()
 top.scripts.OnUpdate(top, .4)
@@ -224,7 +212,7 @@ auctionUpdate()
 top.scripts.OnUpdate(top, .4)
 assert(firstRow.title:GetText() == easy.id, "no loaded link means vendor fallback")
 hasLink = true
-age, price = 1, 1400
+age, price = 1, 600
 auctionUpdate()
 top.scripts.OnUpdate(top, .4)
 
@@ -295,9 +283,16 @@ assert(child(hud, "FontString", "Guardada · Mejor recompensa potencial 2 |TInte
 local saved = TuFarmeoForeverDB.sessions[easy.id][1]
 assert(saved.capture == "loot" and saved.seconds == 600 and saved.direct == 2 and not saved.combat)
 assert(#TuFarmeoForeverDB.sessions[easy.id] == 1 and #TuFarmeoForeverDB.sessions[hard.id] == 4)
-local stillMeasured = at(39, TuFarmeoForeverDB.sessions)
-assert(stillMeasured[1].spot == hard and stillMeasured[1].pace == row39[1].pace and not stillMeasured[1].sessions)
-assert(at(38, TuFarmeoForeverDB.sessions)[1].sessions == nil)
+assert(addon.session.personalRate(TuFarmeoForeverDB.sessions, easy.id, "test-character",38,"HUNTER") == nil)
+SlashCmdList.TUFARMEOFOREVER("top")
+assert(firstRow.title:GetText() == easy.id and firstRow.entry.perKill and not firstRow.entry.total)
+-- Add two synthetic, compatible verified solo captures to exercise the measured tabs.
+local stored = TuFarmeoForeverDB.sessions[easy.id]
+for i=1,2 do
+    stored[#stored+1]={capture="loot",character="test-character",level=38,class="HUNTER",seconds=450,
+        capturedAt=GetServerTime(),captureAvailable=true,combatScope=true,combatRunID="rank-test:"..i,groupChecked=true,
+        coinsCopper=15000,loot={},skipped=0}
+end
 SlashCmdList.TUFARMEOFOREVER("top")
 assert(firstRow.title:GetText() == easy.id and firstRow.combat:GetText():find("Tu historial", 1, true))
 assert(firstRow.amount:GetText():find("12,00 oro/h", 1, true))
@@ -350,9 +345,10 @@ local split = route("Sectores", 30)
 local splitLevels = {[split.id] = {areas = {{min = 30, max = 32}, {min = 34, max = 37}}}}
 local splitRows, splitCount = rank({split}, splitLevels, 38, 24, "HUNTER",
     function() return {model = {pace = 100}, copper = 10, vendor = 0, auction = 0} end,
-    nil, "test-character", function() return 12, 1, 600 end)
-assert(splitCount == 2 and splitRows[1].areaIndex == 1 and splitRows[2].areaIndex == 2)
-assert(not splitRows[1].personal and not splitRows[2].personal and splitRows[1].total > splitRows[2].total)
+    nil, "test-character", function(_,_,_,area) if not area then return 12, 2, 900 end end)
+assert(splitCount == 1 and #splitRows == 3 and splitRows[1].areaIndex == nil)
+assert(splitRows[1].personal and not splitRows[2].personal and not splitRows[3].personal)
+assert(splitRows[2].areaIndex == 1 and splitRows[3].areaIndex == 2 and not splitRows[2].perKill)
 
 SlashCmdList.TUFARMEOFOREVER("")
 assert(not hud:IsShown())
@@ -378,7 +374,7 @@ assert(child(hud, "FontString", "1 |TInterface\\MoneyFrame\\UI-GoldIcon:13:13|t"
 after[#after]()
 assert(not toast:IsShown())
 start.scripts.OnClick()
-assert(TuFarmeoForeverDB.sessions[easy.id][2].bestRewardCopper == 10000)
+assert(stored[#stored].bestRewardCopper == 10000)
 
 print("OK: recuperación histórica, niveles, filtros, HUD automático y actualización de Auctionator")
 

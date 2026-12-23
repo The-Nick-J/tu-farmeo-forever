@@ -318,15 +318,14 @@ function ui.setup(spots, widgets, actions)
                     if row.hits < 10 then
                         GameTooltip:AddLine(L("Pocos hallazgos para esta ruta; el resultado puede variar bastante."), .98, .76, .44, true)
                     end
-                elseif row.basis == "combat" then
+                elseif row.basis == "combatEvidence" then
                     GameTooltip:AddLine(L("Esta fuente no desglosa cuántos cadáveres dieron el material."), .78, .86, .93, true)
                 end
-                if row.kills then GameTooltip:AddLine(L("Ritmo modelado: %.0f bajas/h"):format(row.kills), .78, .86, .93) end
                 if row.count then
                     GameTooltip:AddLine(L("Tu ritmo usa sesiones compatibles de los últimos 30 días; mide al menos 5 min activos por sesión."), .57, .8, .73, true)
                 end
                 if row.mixLow then
-                    GameTooltip:AddLine(L("Mezcla observada de enemigos: ~%.0f–%.0f u/h a ese ritmo."):format(row.mixLow,row.mixHigh),
+                    GameTooltip:AddLine(L("Mezcla observada de enemigos: %.2f–%.2f u/baja."):format(row.mixLow,row.mixHigh),
                         .78, .86, .93, true)
                 end
                 if row.basis == "nodeScenario" then
@@ -339,8 +338,8 @@ function ui.setup(spots, widgets, actions)
                         or L("Inicio del circuito"), row.point[1]*100, row.point[2]*100),
                         .57,.8,.73,true)
                 end
-                if row.basis=="combat" then
-                    GameTooltip:AddLine(L("El puesto combina rendimiento y respaldo, no solo unidades por hora."), .78, .86, .93, true)
+                if row.basis=="combatEvidence" then
+                    GameTooltip:AddLine(L("Las rutas sin medición se comparan por botín por baja y respaldo de la muestra."), .78, .86, .93, true)
                 end
                 GameTooltip:AddLine(L("Clic para abrir el mapa."),.57,.8,.73)
                 GameTooltip:Show()
@@ -472,6 +471,8 @@ function ui.setup(spots, widgets, actions)
                         local profit = materials.goldPerHour(row.units, quote)
                         card.metrics:SetText(L("%s%.1f u/h · %s"):format(row.basis=="personal" and "" or "~", row.units,
                             profit and L("~%.2f oro/h neto"):format(profit) or L("sin oro/h de AH")))
+                    elseif row.basis == "combatEvidence" then
+                        card.metrics:SetText(L("%.2f u/baja · sin oro/h medido"):format(row.drop))
                     else
                         card.metrics:SetText(row.blocked or L(sources[row.basis]) or L("Sin estimación"))
                     end
@@ -618,7 +619,7 @@ function ui.setup(spots, widgets, actions)
                     if row.hits and row.hits < 10 then
                         evidence = evidence .. L(" · pocos datos")
                     end
-                    if row.mixLow and (row.mixHigh - row.mixLow) / math.max(row.units, .01) > .65 then
+                    if row.mixLow and (row.mixHigh - row.mixLow) / math.max(row.drop, .01) > .65 then
                         evidence = evidence .. L(" · variable")
                     end
                     if row.gathering and not row.gatherTier and not row.blocked then
@@ -653,6 +654,7 @@ function ui.setup(spots, widgets, actions)
             elapsed, poll = elapsed + delta, poll + delta
             if elapsed < .5 then return end
             elapsed = 0
+            market.poll()
             if addon.session and sessionRevision ~= addon.session.revision then
                 poll = 0; refresh()
             elseif poll >= 5 then

@@ -14,18 +14,19 @@ local function keyed(tbl)
     for _, row in ipairs(tbl) do rows[row.spot.id] = row end
     return rows
 end
-local rune = keyed(m.rank(spots, 14047, context))
+local _, runeLeads = m.rank(spots, 14047, context)
+local rune = keyed(runeLeads)
 assert(rune["material-dalson-runecloth"].sample == 50)
 assert(rune["material-dalson-runecloth"].point[2] == .57)
 local felRanks, felLeads = m.rank(spots, 14256, context)
-local fel = keyed(felRanks)
+local fel = keyed(felLeads)
 local south = keyed(felLeads)["felcloth-felwood"]
 assert(fel["material-jadefire-norte"].sample == 101 and fel["material-jadefire-norte"].point[2] < .25)
 assert(south.point[2] > .60 and south.hits == 1 and south.units == nil)
 assert(fel["felcloth-azshara"].sample == 59 and fel["felcloth-azshara"].hits == 5)
 assert(fel["material-jadefire-norte"].hits == 6 and fel["material-jadefire-norte"].opened == 100)
 local tr, tl = m.rank(spots, 7067, context)
-local earth = keyed(tr)
+local earth = keyed(tl)
 local upper = keyed(tl)["material-badlands-mayores"]
 assert(not earth["badlands-elementales"])
 assert(earth["material-dalaran-tierra"].mobLevel == 33)

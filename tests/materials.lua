@@ -28,8 +28,8 @@ local context = {level=29, class="PRIEST", character="x", now=now, levels={
 }, observed={easy=profile(.50,150,.34),hard=profile(.85,200,.60),group=profile(1,200,.80),small=profile(.80,3,.60)},
     classic={classic=profile(.70,0)}, nodes={[4306]={node={spawns=20, source="Nodes", skillMin=75, profession="Minería"}}}}
 local ranked, leads = m.rank(spots,4306,context)
-assert(#ranked == 1 and ranked[1].spot == easy and ranked[1].basis == "combat" and ranked[1].chance == .34)
-assert(#leads == 4 and leads[1].spot == node and leads[1].units == nil)
+assert(#ranked == 0 and leads[1].spot == easy and leads[1].basis == "combatEvidence" and leads[1].chance == .34)
+assert(#leads == 5 and leads[2].spot == node and leads[1].units == nil)
 local function session(quantity,timestamp)
     return {capture="loot",character="x",level=29,class="PRIEST",seconds=500,capturedAt=timestamp or now,
         loot={{itemID=4306,quantity=quantity}},skipped=0,captureAvailable=true}
@@ -38,7 +38,8 @@ context.sessions={easy={session(10),session(0),session(999, now-31*86400)}}
 local output = m.rank(spots,4306,context)
 assert(output[1].basis == "personal" and output[1].units == 36 and output[1].count == 2)
 context.sessions.easy[2].skipped=1
-assert(m.rank(spots,4306,context)[1].basis == "combat")
+local _, remaining = m.rank(spots,4306,context)
+assert(remaining[1].basis == "combatEvidence")
 context.skillRank=function() return 70 end
 local r,l=m.rank(spots,4306,context)
 assert(l[#l].spot == node and l[#l].blocked:find("Habilidad insuficiente", 1, true))
@@ -56,7 +57,7 @@ assert(observed["needles-harpias"].npcs[1] == 4101)
 local candidates={}
 for _, id in ipairs({"arathi-witherbark", "needles-harpias", "hillsbrad-gnolls"}) do candidates[#candidates+1]=spot(id) end
 dofile("Data/CombatLevels.lua")
-local silk=m.rank(candidates,4306,{level=40,observed=observed,levels=TuFarmeoForeverCombatLevels})
+local _,silk=m.rank(candidates,4306,{level=40,observed=observed,levels=TuFarmeoForeverCombatLevels})
 assert(#silk == 3 and silk[1].spot.id == "needles-harpias" and silk[2].spot.id == "arathi-witherbark")
 print("OK: actualización AH, procedencia Forever, niveles, calidad de muestra, sesiones y límites de nodos")
 
@@ -66,8 +67,8 @@ context.sessions={easy={session(20),session(20),session(999),session(999)}}
 local e = context.sessions.easy
 e[1].measurementID, e[2].measurementID = "test:same", "test:same"
 e[3].inconsistentTier, e[4].unverifiedGroup = true, true
-local calibration = m.rank({easy},4306,context)
-assert(calibration[1].basis == "combat" and calibration[1].count==1)
+local _, calibration = m.rank({easy},4306,context)
+assert(calibration[1].basis == "combatEvidence" and calibration[1].count==1)
 local function inspect(run, scope, tier)
     return m.calibration(e,4306,context,scope,tier,run)
 end
@@ -134,7 +135,7 @@ print("OK: cantidades verificadas no se mezclan entre menas; zonas altas no reci
 local anchor=observed["stv-kurzen-exterior"].focus
 assert(math.abs(anchor[1]-.45)<1e-9 and math.abs(anchor[2]-.11)<1e-9)
 assert(anchor[3]>=12 and anchor[3]<=anchor[4])
-local focusedRow=m.rank({spot("stv-kurzen-exterior")},4306,{level=40,observed=observed,
+local _, focusedRow=m.rank({spot("stv-kurzen-exterior")},4306,{level=40,observed=observed,
     levels=TuFarmeoForeverCombatLevels})
 assert(focusedRow[1].pointKind=="hotspot" and focusedRow[1].point[1]==.45)
 
@@ -191,9 +192,9 @@ local supportContext={level=28, levels={scarce={max=18}, stronger={max=18}}, obs
     scarce=source(300,300,2,.25), stronger=source(79,77,17,.23),
 }}
 local rates, leads = m.rank({scarce,stronger},4306,supportContext)
-assert(#rates==1 and rates[1].spot==stronger and rates[1].hits==17 and rates[1].opened==77)
-assert(#leads==1 and leads[1].spot==scarce and not leads[1].units and leads[1].hits==2)
+assert(#rates==0 and leads[1].spot==stronger and leads[1].hits==17 and leads[1].opened==77)
+assert(#leads==2 and leads[2].spot==scarce and not leads[2].units and leads[2].hits==2)
 supportContext.observed.scarce=source(300,300,5,.25)
-rates=m.rank({scarce,stronger},4306,supportContext)
-assert(#rates==2 and rates[1].spot==stronger and rates[2].units>rates[1].units)
+rates,leads=m.rank({scarce,stronger},4306,supportContext)
+assert(#rates==0 and #leads==2 and leads[1].spot==stronger and leads[2].drop>leads[1].drop)
 print("OK: separar respaldo por material, días de escaneo y ritmo estimado")

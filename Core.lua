@@ -494,11 +494,14 @@ local function refreshTimer(force)
             local lines = {
                 "|cffffd489" .. heading .. "|r",
                 sourceLine(L("Monedas recogidas"), coinsCopper),
-                sourceLine("Vendedor", total.vendor or 0),
+                sourceLine(L("Vendedor"), total.vendor or 0),
                 sourceLine(L("Subasta neta (estimada)"), total.auction or 0),
                 rateNote,
                 L("%d objetos · %d sin valor"):format(total.quantity, total.missing),
             }
+            if not saved and (total.vendorFallback or 0) > 0 then
+                lines[#lines + 1] = L("%d u. valoradas a vendedor por falta de precio vigente de AH."):format(total.vendorFallback)
+            end
             if total.leaders and #total.leaders > 0 then
                 lines[#lines + 1] = L("\n|cff9eb2c8BOTÍN DE MAYOR VALOR ESTIMADO|r")
                 for _, row in ipairs(total.leaders) do
@@ -785,8 +788,12 @@ local function buildHUD()
                 for _, row in ipairs(gathering.tiers or {}) do thresholds[#thresholds+1] = row[1] end
                 table.sort(thresholds)
             end
+            local levels = (_G.TuFarmeoForeverCombatLevels or {})[spot.id]
+            local area = not target and levels and levels.areas and levels.areas[db.selectedArea] and db.selectedArea
             session.start(spot.id, {character = playerCharacter(), level = UnitLevel("player"),
                 class = class, scopeMap = scoped and spot.map or nil,
+                combatScope = spot.openWorldCombat and not target and not spot.materialOnly,
+                areaIndex = area, sectorOutline = area and session.sectorOutline(spot, area) or nil,
                 materialID = target and target.itemID or nil, gatherTier = tier and tier[1] or nil,
                 gatherProfession = gathering and gathering.profession, gatherThresholds = thresholds})
             measurementRoute = nil
@@ -2030,8 +2037,8 @@ init:SetScript("OnEvent", guard(L("Inicio"), function(_, event, name)
                 closeSearch = function() if search then search:Hide() end end,
                 topFavorites = db.topFavorites,
                 combatHistory = function() return db.sessions, playerCharacter(), session.revision end,
-                personalRate = function(spot, level, class)
-                    return session.personalRate(db.sessions, spot.id, playerCharacter(), level, class)
+                personalRate = function(spot, level, class, area)
+                    return session.personalRate(db.sessions, spot.id, playerCharacter(), level, class, area)
                 end,
                 history = function() return session.history(db.sessions, playerCharacter(), false) end,
                 isCrowded = function(spotID)

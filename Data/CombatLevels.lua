@@ -77,6 +77,7 @@ TuFarmeoForeverCombatLevels = {
     ["material-dalaran-tierra"] = {min = 32, max = 33},
     ["material-badlands-menores"] = {min = 37, max = 39},
     ["material-badlands-mayores"] = {min = 42, max = 44},
+    ["material-badlands-sur"] = {min = 39, max = 40},
     ["material-cuero-barrens"] = {min = 16, max = 17},
     ["material-cuero-silverpine"] = {min = 12, max = 13},
     ["material-cuero-westfall"] = {min = 12, max = 13},

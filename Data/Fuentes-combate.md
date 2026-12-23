@@ -26,3 +26,26 @@ Se ajustaron intervalos y categorías de élite según los objetivos de cada rut
 | Tortugas de Tanaris | 477 | 466 |
 
 Los naga se valoran con la almeja cerrada. Los perfiles no pronostican el precio al que se conseguirá vender el botín.
+
+## Conciliación de Top y Materiales
+
+En Top se reemplazaron los perfiles de Tierras Inhóspitas y los Jadefire del sur por el mismo [snapshot 0ff0c81e](https://github.com/valcheffnet/DropTables/blob/0ff0c81ea041c9570dc76cf7384b70c13b4ec1a1/data/shared.json) de Materiales (SHA-256 `6681eb2eb0bb52d0bb157997b0d79b322b4baa318da0efff270a3d2342e0d51b`). No se suman los dos snapshots ni las aportaciones de EG Link y Everloot por separado. También se verificó el snapshot anterior: los datos de Tierras Inhóspitas pasaron de 605/434 a 258/219 bajas/aperturas en el nuevo corte. Es un cambio de muestra, no una caída observada del rendimiento.
+
+| Campamento | NPC | Bajas | Abiertos | Apariciones del material |
+| --- | --- | ---: | ---: | --- |
+| Oeste, elementales menores | 2735 | 134 | 105 | Tierra elemental 11; sal de roca profunda 23 |
+| Suroeste, elementales superiores | 2736 | 70 | 63 | Tierra elemental 2; núcleo de tierra 2; sal 15 |
+| Sur, elementales de roca | 92 | 54 | 51 | Tierra elemental 6; sal 8 |
+| Ruinas de Constellas, Frondavil | 7106, 7110 | 48 | 38 | Paño de tejido mágico 6; paño rúnico 7; tela vil 1 (3 unidades) |
+
+La ruta sur ya se puede consultar en **Materiales**, sin duplicar la ruta general. Las tasas son **unidades por baja**, calculadas con la misma corrección de aperturas que Materiales. Se usa el bucket solitario de cada NPC y el mapa documentado corrobora la asociación; las tablas públicas no separan el botín dentro de un mismo mapa por celda. Las monedas se recalculan del mismo bucket. Para entrar a la valoración se exige un mínimo de tres cadáveres abiertos con el ítem y un objeto de la selección con metadatos verificables. Eso no convierte la muestra en exhaustiva. Los materiales con evidencia limitada o ausentes del perfil curado se enumeran sin valor en `coverageFocus`; no se agregan como gotas de tasa cero. El combo sur de Jadefire recupera el valor de los paños y separa la tela vil (muestra de un cadáver). No se confunde con Jadefire Run al norte (7107/7108).
+
+Se cotejaron además los NPC exactos de Materiales contra los modelos curados de Top. Las diferencias sin conciliación numérica se señalan en Arathi Secacorteza, ogros de Bosque del Ocaso, Esencia viva de Frondavil, gnolls de Crestagrana y fúrbolgs Nevada. Se dejan fuera mezclas de NPC distintos y tasas Classic. Los campos `pace` de estos registros se conservan como referencias históricas de Materiales/generadores; no son evidencia de rendimiento en Top.
+
+Para reproducir el dato (desde el repositorio):
+
+```sh
+python3 tools/reconcile-combat-drops.py /tmp/DropTables/data/shared.json Data/OnlineDrops.lua --check
+```
+
+Debe ser el snapshot indicado. Las tablas derivadas de Drop Tables siguen CC BY-SA 4.0 con los [avisos completos](LICENSE-material-drops.txt).

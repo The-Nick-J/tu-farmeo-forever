@@ -16,6 +16,7 @@ local transactionEvents = {
     AUCTION_HOUSE_SHOW = "auction", AUCTION_HOUSE_CLOSED = "auction",
 }
 local copperPerGold = 10000
+local minRun, minRuns, minTime = 300, 2, 900
 local lootEvent, moneyEvent = "CHAT_MSG_LOOT", "CHAT_MSG_MONEY"
 
 local function plain(value)
@@ -194,12 +195,56 @@ local function groupRead()
     if known then return grouped == true end
 end
 
+-- Use the same normalized camp contour as the world map, not the chosen
+-- label or the closest map pin. If the client cannot locate us, exclude it.
+function session.sectorOutline(spot, area)
+    if not area then return end
+    if spot.outlines and spot.outlines[area] then return spot.outlines[area] end
+    local outlines = _G.TuFarmeoForeverLocalOutlines
+    local polygon = outlines and outlines[spot.id] and outlines[spot.id][area]
+    if not (polygon and C_Map and C_Map.GetMapArtLayers and C_Map.GetMapRectOnMap) then return end
+    local okLayers, layers = pcall(C_Map.GetMapArtLayers, 947)
+    local layer = okLayers and type(plain(layers)) == "table" and layers[1]
+    local width = layer and plain(layer.layerWidth)
+    local height = layer and plain(layer.layerHeight)
+    local okRect, l, r, t, b = pcall(C_Map.GetMapRectOnMap, spot.map, 947)
+    l,r,t,b = plain(l),plain(r),plain(t),plain(b)
+    if not (okRect and type(width) == "number" and width > 0 and type(height) == "number" and height > 0
+        and type(l) == "number" and type(r) == "number" and r > l
+        and type(t) == "number" and type(b) == "number" and b > t) then return end
+    local normalized = {}
+    for _, point in ipairs(polygon) do
+        normalized[#normalized+1] = {(point[1] / width - l) / (r-l), (point[2] / height - t) / (b-t)}
+    end
+    return normalized
+end
+
+local function withinSector(current)
+    local polygon = current.sectorOutline
+    if not (polygon and #polygon >= 3 and C_Map and C_Map.GetPlayerMapPosition) then return false end
+    local ok, position = pcall(C_Map.GetPlayerMapPosition, current.scopeMap, "player")
+    position = ok and plain(position)
+    if not position or type(position.GetXY) ~= "function" then return false end
+    local read, x, y = pcall(position.GetXY, position)
+    x, y = plain(x), plain(y)
+    if not (read and type(x) == "number" and type(y) == "number" and x > 0 and x <= 1 and y > 0 and y <= 1) then return false end
+    local previous, inside = polygon[#polygon], false
+    for _, point in ipairs(polygon) do
+        if (point[2] > y) ~= (previous[2] > y)
+            and x < point[1] + (y-point[2])*(previous[1]-point[1])/(previous[2]-point[2]) then inside = not inside end
+        previous = point
+    end
+    return inside
+end
+
 local function checkCalibration(force)
-    if not active or not active.materialID or active.pausedAt then return end
+    if not active or active.pausedAt then return end
     local grouped = groupRead()
     if grouped then active.nonSolo = true
-    elseif grouped == nil then active.unverifiedGroup = true end
-    if not active.gatherProfession or active.inconsistentTier then return end
+    elseif grouped == nil then active.unverifiedGroup = true
+    else active.groupChecked = true end
+    if active.areaIndex and not active.sectorInvalid and not withinSector(active) then active.sectorInvalid = true end
+    if not active.materialID or not active.gatherProfession or active.inconsistentTier then return end
     local now = GetTime()
     if not force and active.lastCalibrationCheck and now - active.lastCalibrationCheck < 2 then return end
     active.lastCalibrationCheck = now
@@ -397,6 +442,8 @@ function session.start(spotID, profile)
     active = { spotID = spotID, started = GetTime(), coins = 0, items = {}, lines = {},
         character = profile.character, level = profile.level, class = profile.class,
         profession = profile.profession, scopeMap = scopeMapID(profile.scopeMap),
+        combatScope = profile.combatScope == true and scopeMapID(profile.scopeMap) ~= nil,
+        combatRunID = profile.combatScope and calibrationID() or nil, areaIndex = scopeMapID(profile.areaIndex), sectorOutline = profile.sectorOutline,
         materialID = scopeMapID(profile.materialID), gatherTier = scopeMapID(profile.gatherTier),
         gatherProfession = profile.gatherProfession, gatherThresholds = profile.gatherThresholds,
         measurementID = scopeMapID(profile.materialID) and calibrationID() or nil, deaths = 0, afk = UnitIsAFK and UnitIsAFK("player") or false,
@@ -443,7 +490,7 @@ function session.lootLeaders(loot)
 end
 
 local function totals(snapshot)
-    local result = { coins = active.coins, vendor = 0, auction = 0, missing = 0, noAuction = 0, quantity = 0,
+    local result = { coins = active.coins, vendor = 0, auction = 0, missing = 0, noAuction = 0, vendorFallback = 0, quantity = 0,
         skipped = active.skipped, available = active.available }
     result.lootByID = {}
     if not snapshot then result.leaders = {} end
@@ -455,6 +502,7 @@ local function totals(snapshot)
             result.auction = result.auction + value
         elseif source == "vendedor" then
             result.vendor = result.vendor + value
+            if quote.tradeable and not gross then result.vendorFallback = result.vendorFallback + units end
         elseif source == "sin valor" then
             result.missing = result.missing + units
         end
@@ -484,6 +532,7 @@ end
 
 function session.live()
     if not active then return end
+    market.poll()
     expireMoney(active)
     checkScope(false)
     checkCalibration(false)
@@ -500,23 +549,31 @@ function session.live()
     return active.totals, elapsed, paused, reason
 end
 
-function session.personalRate(sessionsBySpot, spotID, character, level, class)
+function session.personalProgress(count, seconds)
+    return L("%d/%d sesiones · %.1f/%d min activos"):format(math.min(count, minRuns), minRuns,
+        math.min(seconds, minTime) / 60, minTime / 60)
+end
+
+function session.personalRate(sessionsBySpot, spotID, character, level, class, areaIndex)
     if not character then return end
     -- The quote is valid only during this recalculation, never across AH scans.
-    local quotes = {}
-    local seconds, copper, count = 0, 0, 0
-    local now = GetServerTime and GetServerTime()
+    local quotes, seen = {}, {}
+    local seconds, copper, count, missingQuotes = 0, 0, 0, 0
+    local now = GetServerTime and nonnegative(plain(GetServerTime()))
     for _, entry in ipairs((sessionsBySpot or {})[spotID] or {}) do
-        local age = now and entry.capturedAt and now - entry.capturedAt
+        local captured = nonnegative(entry.capturedAt)
+        local age = now and captured and now - captured
         local levelDistance = type(entry.level) == "number" and type(level) == "number"
             and math.abs(entry.level - level) or math.huge
         if entry.capture == "loot" and entry.character == character and levelDistance <= 2
-            and (not class or not entry.class or entry.class == class)
-            and (not age or age >= 0 and age <= 30 * 86400)
-            and type(entry.seconds) == "number" and entry.seconds >= 45
-            and entry.captureAvailable and (entry.skipped or 0) == 0 then
-            local value, complete = entry.coinsCopper or 0, true
-            for _, item in pairs(entry.loot or {}) do
+            and (not class or entry.class == class) and age and age >= 0 and age <= 30 * 86400
+            and nonnegative(entry.seconds) and entry.seconds >= minRun
+            and entry.combatScope == true and entry.groupChecked == true and not entry.nonSolo and not entry.unverifiedGroup
+            and entry.areaIndex == areaIndex and (not areaIndex or entry.sectorVerified == true)
+            and entry.captureAvailable == true and entry.skipped == 0 and type(entry.loot) == "table"
+            and nonnegative(entry.coinsCopper) and type(entry.combatRunID) == "string" and not seen[entry.combatRunID] then
+            local value, complete, fallback = entry.coinsCopper, true, 0
+            for _, item in pairs(entry.loot) do
                 local quantity = tonumber(item.quantity) or 0
                 local link = type(item.link) == "string" and item.link ~= "" and item.link or nil
                 local key = link or scopeMapID(item.itemID)
@@ -526,21 +583,24 @@ function session.personalRate(sessionsBySpot, spotID, character, level, class)
                 end
                 local quote = quotes[key] or market.sessionQuote({id = item.itemID, link = link})
                 quotes[key] = quote
-                -- Preserve the same commission rounding per stack as the live HUD.
                 local stackValue, source = lootValue(quote, quantity)
-                -- A known zero for a bound quest item is valid. An unknown price is not.
                 if source == "sin valor" then
                     complete = false
                     break
                 end
+                if source == "vendedor" and quote.tradeable and not quote.auctionUnitCopper then fallback = fallback + 1 end
                 value = value + stackValue
             end
             if complete then
-                seconds, copper, count = seconds + entry.seconds, copper + value, count + 1
+                seen[entry.combatRunID] = true
+                seconds, copper, count, missingQuotes = seconds + entry.seconds, copper + value, count + 1, missingQuotes + fallback
             end
         end
     end
-    if seconds >= 45 and count > 0 then return copper * 3600 / seconds / copperPerGold, count, seconds end
+    if count >= minRuns and seconds >= minTime then
+        return copper * 3600 / seconds / copperPerGold, count, seconds, missingQuotes
+    end
+    return nil, count, seconds
 end
 
 function session.latestLoot(sessionsBySpot, spotID, character)
@@ -625,6 +685,8 @@ local function snapshotEntry(duration, pausedDuration, capturedAt, ignoreGoal)
         capturedAt = capturedAt,
         character = active.character, level = active.level, class = active.class, profession = active.profession,
         deaths = active.deaths or 0, scopeMap = active.scopeMap,
+        combatScope = active.combatScope, combatRunID = active.combatRunID, groupChecked = active.groupChecked,
+        areaIndex = active.areaIndex, sectorVerified = active.areaIndex and not active.sectorInvalid or nil,
         materialID = active.materialID, gatherTier = active.gatherTier, nonSolo = active.nonSolo,
         measurementID = active.measurementID, inconsistentTier = active.inconsistentTier, unverifiedGroup = active.unverifiedGroup,
         direct = (final.coins + final.vendor) / copperPerGold, auction = final.auction / copperPerGold,
@@ -723,6 +785,15 @@ function session.init(sessions, guard, reward, savedState, character, profession
         ZONE_CHANGED = true, ZONE_CHANGED_NEW_AREA = true, ZONE_CHANGED_INDOORS = true}
     for event in pairs(zoneEvents) do pcall(events.RegisterEvent, events, event) end
     pcall(events.RegisterEvent, events, "GROUP_ROSTER_UPDATE")
+    local nextSectorCheck = 0
+    events:SetScript("OnUpdate", guard(L("Verificar sector de farmeo"), function()
+        if not active or not active.areaIndex or active.sectorInvalid then return end
+        local now = GetTime()
+        if now < nextSectorCheck then return end
+        nextSectorCheck = now + 1
+        checkScope(false)
+        checkCalibration(false)
+    end))
     for event in pairs(transactionEvents) do events:RegisterEvent(event) end
     events:SetScript("OnEvent", guard(L("Sesión"), function(_, event, text, ...)
         if event == "PLAYER_LOGIN" then
@@ -773,6 +844,8 @@ function session.init(sessions, guard, reward, savedState, character, profession
                     coins = active.coins, items = active.items, skipped = active.skipped,
                     bestReward = active.bestReward, deaths = active.deaths, available = active.available,
                     manualPause = active.manualPause, scopeMap = active.scopeMap,
+                    combatScope = active.combatScope, combatRunID = active.combatRunID, groupChecked = active.groupChecked,
+                    areaIndex = active.areaIndex, sectorOutline = active.sectorOutline, sectorInvalid = active.sectorInvalid,
                     materialID = active.materialID, gatherTier = active.gatherTier, nonSolo = active.nonSolo,
                     gatherProfession = active.gatherProfession, gatherThresholds = active.gatherThresholds,
                     measurementID = active.measurementID, inconsistentTier = active.inconsistentTier, unverifiedGroup = active.unverifiedGroup,

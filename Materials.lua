@@ -79,6 +79,7 @@ end
 
 local catalogCategory = {}
 for _,item in ipairs(materials.catalog) do catalogCategory[item[1]] = item[4] end
+function materials.isCurated(id) return catalogCategory[id] ~= nil end
 local function number(x)
     return type(x) == "number" and x == x and x > -math.huge and x < math.huge
 end
@@ -160,14 +161,6 @@ function materials.calibrationReceipt(run)
     end
     return L("Tu ritmo · no contó: ") .. L(reasonText[run.reason] or reasonText.context), false
 end
--- Relative combat throughput, not a prediction of actual kills. Uses the
--- existing ranking curve; the pace is an explicitly assumed max, not game data.
-local function combatPace(reference, margin)
-    local deficit = math.max(0, 6 - margin)
-    local actions = reference / (1 + .075 * deficit + .04 * math.max(0, 4 - margin) ^ 2)
-    return actions * (1 - math.min(.65, .02 + .025 * deficit + .025 * math.max(0, 3 - margin) ^ 2))
-end
-
 local function routeFits(spot, profile, levelInfo, context)
     if positive(spot.minLevel) and spot.minLevel > context.level then return false end
     if spot.recommendedClass and spot.recommendedClass ~= context.class then return false end
@@ -489,26 +482,24 @@ function materials.rank(spots, itemID, context)
                 row.basis = historic and "classic" or "small"
                 row.drop, row.sample, row.source = drop, profile.sample, profile.source
             elseif not levelInfo or not positive(levelInfo.max) or levelInfo.historical
-                or context.level + 3 < levelInfo.max or not positive(profile.pace) or group then
+                or context.level + 3 < levelInfo.max or group then
                 row.basis = "noPace"
                 row.drop, row.sample, row.source = drop, profile.sample, profile.source
             else
-                local kills = combatPace(profile.pace, context.level - levelInfo.max)
-                row.basis, row.drop, row.kills = "combat", drop, kills
+                row.basis, row.drop = "combatEvidence", drop
                 row.sample, row.source, row.mobLevel = profile.sample, profile.source, levelInfo.max
-                row.units = kills * drop
                 if number(mixLow) and number(mixHigh) and mixLow >= 0 and mixLow <= drop and mixHigh >= drop then
-                    row.mixLow, row.mixHigh = kills * mixLow, kills * mixHigh
+                    row.mixLow, row.mixHigh = mixLow, mixHigh
                 end
                 -- Prefer similar estimates backed by more data and a less fragile creature mix.
-                local mixAdjusted = row.mixLow and (.75 * row.units + .25 * row.mixLow) or row.units
+                local mixAdjusted = row.mixLow and (.75 * drop + .25 * row.mixLow) or drop
                 local opened = row.opened or profile.sample
                 local recoveryEvidence = 1
                 if row.opened and positive(profile.lootable) and profile.lootable >= row.opened then
                     recoveryEvidence = .75 + .25 * row.opened / profile.lootable
                 end
                 local itemEvidence = row.hits and row.hits / (row.hits + 3) or .82
-                row.rankScore = mixAdjusted * opened / (opened + 20) * recoveryEvidence * itemEvidence
+                row.combatScore = mixAdjusted * opened / (opened + 20) * recoveryEvidence * itemEvidence
             end
             if row.basis ~= "personal" and levelInfo then row.mobLevel = levelInfo.max end
             if row.units and row.units > 0 and not row.blocked then
@@ -525,6 +516,8 @@ function materials.rank(spots, itemID, context)
     end)
     table.sort(leads, function(a, b)
         if (not a.blocked) ~= (not b.blocked) then return not a.blocked end
+        if (a.combatScore ~= nil) ~= (b.combatScore ~= nil) then return a.combatScore ~= nil end
+        if a.combatScore and b.combatScore and a.combatScore ~= b.combatScore then return a.combatScore > b.combatScore end
         if a.evidenceScore and b.evidenceScore and a.evidenceScore ~= b.evidenceScore then
             return a.evidenceScore > b.evidenceScore
         end
@@ -537,7 +530,7 @@ end
 
 function materials.goldPerHour(units, quote)
     if not number(units) or units < 0 or not quote or quote.status ~= "current" or not positive(quote.unit) then return end
-    return units * quote.unit * .95 / 10000
+    return units * addon.market.netAuctionCopper(quote.unit) / 10000
 end
 
 -- User input is deliberately bounded. Quantities are whole items, not stacks.

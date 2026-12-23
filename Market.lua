@@ -41,32 +41,81 @@ function market.netAuctionCopper(gross)
     return gross - math.ceil(gross / auctionCommissionDivisor)
 end
 
-local function exactPrice(itemLink)
+-- A quote is a unit listing, never a sale. ID keys are only allowed for
+-- the curated, non-variant material catalog; other goods use exact links.
+local function readQuote(key)
+    local id = type(key) == "number"
+    local kind = id and "ItemID" or "ItemLink"
     local api = auctionAPI()
-    if not (api and type(api.GetAuctionAgeByItemLink) == "function"
-        and type(api.GetAuctionPriceByItemLink) == "function"
-        and type(api.IsAuctionDataExactByItemLink) == "function") then return nil, "unavailable" end
-    if type(itemLink) ~= "string" or itemLink == "" then return nil, "no_item_link" end
-    if auctionCall("IsAuctionDataExactByItemLink", itemLink) ~= true then return nil, "no_exact_price" end
-    local price = auctionCall("GetAuctionPriceByItemLink", itemLink)
-    if not positiveInteger(price) then return nil, "no_price" end
-    local age = auctionCall("GetAuctionAgeByItemLink", itemLink)
-    if type(age) ~= "number" or age < 0 or age >= math.huge or age ~= age then return nil, "not_current" end
-    if age > maxAuctionAge then return nil, "not_current", age end
-    return price, "current", age
+    if not (api and type(api["GetAuctionPriceBy" .. kind]) == "function"
+        and (id or type(api.IsAuctionDataExactByItemLink) == "function")) then
+        return {status = "unavailable"}
+    end
+    local source = "Auctionator"
+    if not id and auctionCall("IsAuctionDataExactByItemLink", key) ~= true then
+        return {source = source, status = "no_exact_price"}
+    end
+    local price = auctionCall("GetAuctionPriceBy" .. kind, key)
+    if not positiveInteger(price) then return {source = source, status = "missing"} end
+    local age = auctionCall("GetAuctionAgeBy" .. kind, key)
+    if type(age) ~= "number" or age < 0 or age >= math.huge or age ~= age then
+        return {source = source, status = "unknownAge", unit = price}
+    end
+    return {source = source, status = age <= maxAuctionAge and "current" or "stale", unit = price, age = age}
 end
 
--- Commodity price per unit, separate from the vendor fallback used in loot valuation.
-function market.materialQuote(itemID)
-    local api = auctionAPI()
-    if not (api and type(api.GetAuctionPriceByItemID) == "function") then return {status = "unavailable"} end
-    local price = auctionCall("GetAuctionPriceByItemID", itemID)
-    if not positiveInteger(price) then return {status = "missing"} end
-    local age = auctionCall("GetAuctionAgeByItemID", itemID)
-    if type(age) ~= "number" or age < 0 or age >= math.huge or age ~= age then
-        return {status = "unknownAge", unit = price}
+local watched, order, cursor, nextPoll = {}, {}, 1, 0
+local pollInterval, pollBatch = 2, 96
+local function sameQuote(a, b)
+    return a.status == b.status and a.unit == b.unit and a.age == b.age and a.source == b.source
+end
+local function observeQuote(key)
+    local quote = readQuote(key)
+    local previous = watched[key]
+    if not previous then
+        order[#order + 1] = key
+    elseif not sameQuote(previous, quote) then
+        market.invalidate()
     end
-    return {status = age <= maxAuctionAge and "current" or "stale", unit = price, age = age}
+    watched[key] = quote
+    return quote
+end
+
+-- Called from the visible Top/Materials or the active session tick. Auctionator
+-- 359/360 lack a DB callback, and process full scans asynchronously. Do not
+-- assume that AUCTION_HOUSE_CLOSED or the scan click means all entries are ready.
+function market.poll()
+    local now = GetTime and GetTime() or 0
+    if now < nextPoll or #order == 0 then return false end
+    nextPoll = now + pollInterval
+    local changed = false
+    for _ = 1, math.min(pollBatch, #order) do
+        local key = order[cursor]
+        local quote = readQuote(key)
+        if not sameQuote(watched[key], quote) then changed = true end
+        watched[key] = quote
+        cursor = cursor % #order + 1
+    end
+    if changed then market.invalidate() end
+    return changed
+end
+
+local function curatedMaterial(id)
+    return addon.materials and addon.materials.isCurated(id)
+end
+local function unitQuote(id, link, tradeable)
+    if tradeable == false then return {status = "not_tradeable"} end
+    local api = auctionAPI()
+    if curatedMaterial(id) and api and type(api.GetAuctionPriceByItemID) == "function" then
+        return observeQuote(id)
+    end
+    if type(link) == "string" and link ~= "" then return observeQuote(link) end
+    return {status = "no_item_link"}
+end
+
+function market.materialQuote(itemID)
+    if not (positiveInteger(itemID) and curatedMaterial(itemID)) then return {status = "unavailable"} end
+    return observeQuote(itemID)
 end
 
 local function requestItem(id, attempt)
@@ -84,7 +133,8 @@ local function itemInfo(item)
     if not itemName and positiveInteger(id) and C_Item and C_Item.RequestLoadItemDataByID and not requestedItems[id] then
         requestItem(id, 1)
     end
-    return itemName, plain(info[11]), plain(info[3]), plain(info[14]), link or plain(info[2]), plain(info[10])
+    return itemName, plain(info[11]), plain(info[3]), plain(info[14]), link or plain(info[2]), plain(info[10]),
+        id, plain(info[12])
 end
 
 local function isTradeable(quality, bindType, fallback)
@@ -94,33 +144,43 @@ local function isTradeable(quality, bindType, fallback)
     return quality > 0 and bindType ~= pickup and bindType ~= quest
 end
 
+local function isEquipment(class)
+    local itemClass = Enum and Enum.ItemClass
+    return class == (itemClass and itemClass.Weapon or 2) or class == (itemClass and itemClass.Armor or 4)
+end
+
 local function itemValue(item, sampleVendor)
-    local itemName, vendor, quality, bindType, clientLink = itemInfo(item)
-    if type(vendor) ~= "number" then vendor = sampleVendor end
-    local auction
-    if not item.vendorOnly and isTradeable(quality, bindType, item.tradeable == true) then
-        local gross = exactPrice(clientLink)
-        auction = gross and market.netAuctionCopper(gross)
-    end
-    if auction and auction > (vendor or 0) then return auction, true, itemName end
-    return vendor, false, itemName
+    local itemName, vendor, quality, bindType, clientLink, _, id, class = itemInfo(item)
+    if type(vendor) ~= "number" or vendor < 0 or vendor >= math.huge or vendor ~= vendor then vendor = sampleVendor end
+    local tradeable = not item.vendorOnly and isTradeable(quality, bindType, item.tradeable == true)
+    -- A generic combat drop ID does not identify an equipment variant.
+    local quote = not item.link and isEquipment(class) and {status = "no_exact_price"}
+        or unitQuote(id, clientLink, tradeable)
+    local auction = quote.status == "current" and market.netAuctionCopper(quote.unit) or nil
+    if auction and auction > (vendor or 0) then return auction, true, itemName, quote, vendor, tradeable end
+    return vendor, false, itemName, quote, vendor, tradeable
+end
+
+local function legacyStatus(status)
+    if status == "stale" or status == "unknownAge" then return "not_current" end
+    return status == "missing" and "no_price" or status
 end
 
 function market.sessionQuote(item)
-    local name, vendor, quality, bindType, clientLink = itemInfo(item)
-    local quote = { tradeable = isTradeable(quality, bindType, false), auctionStatus = "unavailable" }
+    local name, vendor, quality, bindType, clientLink, _, id = itemInfo(item)
+    local quote = { tradeable = isTradeable(quality, bindType, not name and curatedMaterial(id) and true or false) }
     if type(vendor) == "number" and vendor >= 0 and vendor < math.huge then
         quote.vendorUnitCopper = vendor
     end
-    if not name then
-        quote.auctionStatus = "item_pending"
-        return quote
-    end
-    if quote.tradeable then
-        quote.auctionUnitCopper, quote.auctionStatus, quote.auctionAgeDays = exactPrice(clientLink)
+    local price
+    if not name and not quote.tradeable then
+        price = {status = "item_pending"}
     else
-        quote.auctionStatus = "not_tradeable"
+        price = unitQuote(id, clientLink, quote.tradeable)
     end
+    quote.auctionQuote = price
+    quote.auctionStatus, quote.auctionAgeDays = legacyStatus(price.status), price.age
+    if price.status == "current" then quote.auctionUnitCopper = price.unit end
     return quote
 end
 
@@ -176,10 +236,11 @@ function market.lootList(spot, area)
 end
 
 function market.lootPrice(id)
-    local name, vendor, quality, bind, link, texture = itemInfo({id=id})
-    local price, status
-    if name and isTradeable(quality, bind, false) then price, status = exactPrice(link) end
-    return lootNames.name(id, name) or name or (L("Objeto #") .. id), texture, price, vendor, status
+    local name, vendor, quality, bind, link, texture, _, class = itemInfo({id=id})
+    local quote = isEquipment(class) and {status = "no_exact_price"}
+        or unitQuote(id, link, isTradeable(quality, bind, not name and curatedMaterial(id) and true or false))
+    local price = quote.status == "current" and quote.unit or nil
+    return lootNames.name(id, name) or name or (L("Objeto #") .. id), texture, price, vendor, legacyStatus(quote.status), quote.age, quote
 end
 
 -- A fork may load on demand, change its API table or lack the scan callback.
@@ -256,20 +317,31 @@ function market.estimate(spot, areaIndex)
     local hit = cache[key]
     local now = GetTime()
     if hit and now - hit.time < 10 then return hit.value end
-    local data = {vendor = 0, auction = 0, copper = 0, missing = 0, known = 0, model = model}
-    if model and type(model.pace) == "number" and model.pace > 0 and model.pace < math.huge then
-        local factor = model.pace / copperPerGold
-        data.copper = (model.coin or 0) * factor
+    local value = {vendor = 0, auction = 0, copper = 0}
+    local data = {vendor = 0, auction = 0, copper = 0, missing = 0, known = 0,
+        model = model, perKill = value, items = {}, vendorFallback = 0}
+    if model then
+        value.copper = (model.coin or 0) / copperPerGold
         for _, drop in ipairs(model.drops or {}) do
-            local price, auction = itemValue({id = drop[1], tradeable = drop[4]}, drop[3])
-            if price and price > 0 then
+            local price, auction, _, quote, vendor, tradeable =
+                itemValue({id = drop[1], tradeable = drop[4]}, drop[3])
+            local fallback = tradeable and vendor and vendor > 0 and quote.status ~= "current"
+            local worth = price and price * drop[2] / copperPerGold or nil
+            data.items[#data.items + 1] = {id = drop[1], units = drop[2], unit = price, worth = worth,
+                vendor = vendor, auction = auction, quote = quote, tradeable = tradeable, vendorFallback = fallback}
+            if fallback then data.vendorFallback = data.vendorFallback + 1 end
+            if worth and worth > 0 then
                 local field = auction and "auction" or "vendor"
-                data[field] = data[field] + price * drop[2] * factor
+                value[field] = value[field] + worth
                 data.known = data.known + 1
             elseif price ~= 0 or drop[4] ~= false then
                 data.missing = data.missing + 1
             end
         end
+        -- Legacy callers may show a labeled reference. The ranked view uses the
+        -- per-action fields, without implying that `model.pace` was measured.
+        local pace = type(model.pace) == "number" and model.pace > 0 and model.pace < math.huge and model.pace or 0
+        data.copper, data.vendor, data.auction = value.copper * pace, value.vendor * pace, value.auction * pace
     end
     if data.known == 0 and spec and spec.quotes then
         data.quotes = {}
