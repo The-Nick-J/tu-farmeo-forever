@@ -33,7 +33,7 @@ local function professionRanks()
             and value >= 0 and value < math.huge and value or nil
     end
     if C_SkillInfo and type(C_SkillInfo.GetSkillLineInfoByID) == "function" then
-        for _, id in ipairs({186, 182, 393, 356}) do
+        for _, id in ipairs({186, 182, 393, 356, 129, 185}) do
             local ok, line = pcall(C_SkillInfo.GetSkillLineInfoByID, id)
             if ok and not (issecretvalue and issecretvalue(line)) and type(line) == "table" then
                 local rank = safeNumber(line.rank)
@@ -111,6 +111,7 @@ local function panel(parent, w, h, name, backKind)
     })
     frame:SetBackdropColor(.025, .064, .083, .985)
     frame:SetBackdropBorderColor(.16, .42, .43)
+    if addon.visual and parent == UIParent and (name or backKind) then addon.visual.surface(frame) end
     if backKind or name and name ~= "TuFarmeoForeverMenu" and parent == UIParent then
         local back = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
         back:SetSize(backKind == "hud" and 52 or 78, 22)
@@ -163,6 +164,7 @@ local function button(parent, title, width, x, y, callback)
     b:SetPoint("BOTTOMLEFT", x, y)
     b:SetText(title)
     b:SetScript("OnClick", guard(title, callback))
+    if addon.visual then addon.visual.button(b) end
     return b
 end
 
@@ -242,7 +244,8 @@ local function playRewardSound(highlighted, force)
     nextRewardSoundAt = now + (highlighted and 2.25 or 1.05)
     local sound = highlighted and "CoinShower" or "CoinDrop"
     local soundPath = ("Interface\\AddOns\\TuFarmeoForever\\Sounds\\Survivor%s_v2_%02d.wav"):format(sound, volume)
-    local ok, played = PlaySoundFile and pcall(PlaySoundFile, soundPath, "Master")
+    local ok, played
+    if PlaySoundFile then ok, played = pcall(PlaySoundFile, soundPath, "Master") end
     if ok and played ~= false then return true end
     local sounds = SOUNDKIT or {}
     local soundID = (highlighted and sounds.UI_EPICLOOT_TOAST)
@@ -263,9 +266,30 @@ local function clearReward()
     for _, pillar in ipairs(rewardPillars) do pillar:Hide() end
 end
 
-local function showReward(value, coins, streak, special, coinsSpecial)
+-- Wowhead Forever lists FileDataID 569738 as DivineShield. Playback must be
+-- confirmed by the player on this client before it is enabled for loot.
+local divineUntil = 0
+function addon.playDivinePreview()
+    if not PlaySoundFile or (db.rewardVolume or 80) == 0 then return false end
+    local ok, played = pcall(PlaySoundFile, 569738, "SFX")
+    return ok and played == true
+end
+local function playDivineLoot(quality)
+    if not quality or quality < 2 or quality > 4 or not db.divineConfirmed or db.rewardSound == false
+        or (db.rewardVolume or 80) == 0 then return false end
+    local now = GetTime()
+    if now < divineUntil or now < nextRewardSoundAt then return false end
+    if not addon.playDivinePreview() then return false end
+    divineUntil, nextRewardSoundAt = now + 2.5, now + 2.5
+    return true
+end
+local function showReward(value, coins, streak, special, coinsSpecial, quality)
     local highlighted = special or coinsSpecial or streak >= 3
-    playRewardSound(highlighted)
+    if quality and db.divineConfirmed then
+        playDivineLoot(quality)
+    else
+        playRewardSound(highlighted)
+    end
     if not hud:IsShown() or db.rewardEffects == false then return end
     local total = session.live()
     if not total then return end
@@ -751,21 +775,32 @@ local function buildHUD()
     end)
     volumeButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    volumePopup = panel(UIParent, 205, 86)
+    volumePopup = panel(UIParent, 320, 130)
     volumePopup:SetFrameStrata("DIALOG")
     volumePopup:SetClampedToScreen(true)
     volumePopup:SetPoint("BOTTOM", volumeButton, "TOP", 0, 8)
-    makeLabel(volumePopup, "GameFontNormal", 12, -10, 175):SetText(L("Volumen de recompensa"))
+    makeLabel(volumePopup, "GameFontNormal", 12, -10, 175):SetText(L("Volumen de sonidos propios"))
+    makeLabel(volumePopup, "GameFontHighlightSmall", 12, -28, 298):SetText(L("Divine Shield usa el volumen de efectos de WoW; 0% lo silencia."))
     volumeReadout = makeLabel(volumePopup, "GameFontHighlightSmall", 165, -31, 30)
     volumeReadout:SetJustifyH("RIGHT")
     volumeSlider = CreateFrame("Slider", nil, volumePopup, "OptionsSliderTemplate")
     volumeSlider:SetWidth(145)
     volumeSlider:SetHeight(16)
-    volumeSlider:SetPoint("TOPLEFT", 14, -34)
+    volumeSlider:SetPoint("TOPLEFT", 14, -62)
     volumeSlider:SetMinMaxValues(0, 100)
     volumeSlider:SetValueStep(10)
     volumeSlider:SetScript("OnValueChanged", guard(L("Volumen de recompensa"), setRewardVolume))
     button(volumePopup, L("Probar"), 62, 72, 6, function() playRewardSound(true, true) end)
+    button(volumePopup, L("Probar Divine Shield"), 150, 140, 6, function()
+        if (db.rewardVolume or 80) == 0 then
+            db.divinePreviewOK = nil
+            print(L("Sube el volumen de recompensa para probar el sonido.")); return
+        end
+        local accepted = addon.playDivinePreview()
+        db.divinePreviewOK = accepted == true
+        print(accepted and L("Si escuchaste Divine Shield, escribe /tf divine confirmar.")
+            or L("El cliente no confirmó la reproducción de Divine Shield."))
+    end)
     volumePopup:Hide()
 
     startButton = hudButton(hud, L("Iniciar"), 88, 16, 46, true, function()
@@ -790,10 +825,13 @@ local function buildHUD()
             end
             local levels = (_G.TuFarmeoForeverCombatLevels or {})[spot.id]
             local area = not target and levels and levels.areas and levels.areas[db.selectedArea] and db.selectedArea
+            local profile = area and (_G.TuFarmeoForeverOnlineDrops or {})[spot.id]
+            local sector = profile and profile.areas and profile.areas[area]
             session.start(spot.id, {character = playerCharacter(), level = UnitLevel("player"),
                 class = class, scopeMap = scoped and spot.map or nil,
                 combatScope = spot.openWorldCombat and not target and not spot.materialOnly,
                 areaIndex = area, sectorOutline = area and session.sectorOutline(spot, area) or nil,
+                paceNPC = session.paceNPC(sector),
                 materialID = target and target.itemID or nil, gatherTier = tier and tier[1] or nil,
                 gatherProfession = gathering and gathering.profession, gatherThresholds = thresholds})
             measurementRoute = nil
@@ -1947,6 +1985,7 @@ init:SetScript("OnEvent", guard(L("Inicio"), function(_, event, name)
     if event == "ADDON_LOADED" and name == "TuFarmeoForever" then
         TuFarmeoForeverDB = TuFarmeoForeverDB or {}
         db = TuFarmeoForeverDB
+        addon.visual.configure(db)
         if addon.configureLanguage then addon.configureLanguage(db) end
         db.sessions = db.sessions or {}
         if db.rewardSound == nil then db.rewardSound = true end
@@ -2018,9 +2057,10 @@ init:SetScript("OnEvent", guard(L("Inicio"), function(_, event, name)
             return openMaterialPanel(...)
         end
         if type(db.topFavorites) ~= "table" then db.topFavorites = {} end
+        addon.crafting.setup({panel=panel, label=makeLabel, button=button}, professionRanks)
         showTop, addMinimapButton, showHelp, showJournal, hideTop = addon.navigation.setup(spots,
             {panel = panel, label = makeLabel, button = button, guard = guard},
-            {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch, materials = showMaterials,
+            {rate = rate, select = selectSpot, map = openSpotMap, search = showSearch, materials = showMaterials, crafting = addon.crafting.open,
                 closeMaterials = hideMaterials,
                 session = function() hud:Show(); refresh() end,
                 sessionStatus = function()
@@ -2127,6 +2167,21 @@ init:SetScript("OnEvent", guard(L("Inicio"), function(_, event, name)
                 return
             end
             if message:match("^%s*buscar%s*$") then showSearch(); return end
+            if message:match("^%s*diagnostico%s+combate%s+on%s*$") or message:match("^%s*diagnostico%s+combate%s+off%s*$") then
+                db.combatDiagnostic = message:match("on%s*$") ~= nil
+                print(L("Diagnóstico de combate: ") .. (db.combatDiagnostic and L("activado para la próxima sesión") or L("desactivado")))
+                return
+            end
+            if message:match("^%s*divine%s+confirmar%s*$") then
+                if db.divinePreviewOK then db.divineConfirmed = true; db.divinePreviewOK = nil
+                    print(L("Divine Shield activado para botín verde, azul y morado."))
+                else print(L("Primero prueba Divine Shield en el control de sonido.")) end
+                return
+            end
+            if message:match("^%s*divine%s+off%s*$") then
+                db.divineConfirmed, db.divinePreviewOK = nil, nil
+                print(L("Divine Shield desactivado.")); return
+            end
             if message:match("^%s*diagnostico%s*$") then
                 local api = _G.OpenMapAPI
                 local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()

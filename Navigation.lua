@@ -198,6 +198,9 @@ function navigation.rank(spots, levels, level, itemLevel, class, estimate, sessi
                         personal=personal, sessions=count, personalSeconds=seconds, vendorFallback=fallback}
                     entry.professionUnknown = requiresProfession and includeProfessions and professionStatus
                         and professionStatus(spot.profession or "desuello") == nil
+                    for _, item in ipairs(value and value.items or {}) do
+                        if item.quote and item.quote.status == "stale" then entry.stalePrices = true; break end
+                    end
                     if personal then entry.total = gph end
                     if hasLevels and finite(projected) and projected > 0 and (not areas or n > 0) then
                         entry.perKill = projected
@@ -430,6 +433,7 @@ function navigation.setup(spots, ui, actions)
         local level, page, followPlayer, includeProfessions, ratedOnly = playerLevel(), 1, true, false, false
         local ranked, visibleCount, marketRevision, sessionRevision
         local expandedGroups = {}
+        local layoutTop
         local refilter
         local evidence, evidenceTabs = "all", {}
         local favorites = actions.topFavorites or {}
@@ -454,6 +458,11 @@ function navigation.setup(spots, ui, actions)
                 local entry = results[rank]
                 if active and entry and (row.entry.spot ~= entry.spot or row.entry.areaIndex ~= entry.areaIndex) then row.lootPage = 1 end
                 row.entry = entry
+                if row.updatePortrait then row.updatePortrait(entry) end
+                if addon.visual then
+                    local key = entry and (entry.spot.id .. ":" .. tostring(entry.areaIndex or 0) .. ":" .. tostring(entry.group == true))
+                    addon.visual.deal(row, key, i - 1)
+                end
                 if active and entry and not entry.group then row.showLoot() end
                 row:SetShown(entry ~= nil)
                 if entry then
@@ -482,12 +491,14 @@ function navigation.setup(spots, ui, actions)
                             or entry.requirement and L(" · Profesión") or ""
                         local basis = entry.reason or ""
                         local pinned = favorites[favoriteKey(entry)] == true
+                        if addon.visual then addon.visual.select(row, pinned) end
                         row.pinButton:SetText(pinned and L("Fijada") or L("Fijar"))
                         if pinned then row.pinButton:LockHighlight() else row.pinButton:UnlockHighlight() end
                         row.mapButton:SetEnabled(finite(entry.spot.map) and entry.spot.map > 0)
                         row.sub:SetText(L("Nv. %s · %s%s"):format(range, entry.spot.zone, profession))
                         if entry.personal then
-                            basis = L("Tu historial · %d sesiones · %.1f min"):format(entry.sessions, entry.personalSeconds/60)
+                            basis = L("Tu historial · potencial · %d sesiones · %.1f min activos"):format(entry.sessions, entry.personalSeconds/60)
+                            if (entry.vendorFallback or 0) > 0 then basis = L(" · Vendedor: AH ausente o caducada") end
                             row.amount:SetText(L("%.2f oro/h"):format(entry.total):gsub("%.", addon.english and "." or ","))
                             row.accent:SetColorTexture(.37,.86,.71,1)
                             row.combat:SetTextColor(.56,.92,.80)
@@ -507,8 +518,15 @@ function navigation.setup(spots, ui, actions)
                         if not entry.personal and (entry.sessions or 0) > 0 then
                             basis = addon.session.personalProgress(entry.sessions, entry.personalSeconds)
                         end
+                        if not entry.personal and entry.value then
+                            if entry.stalePrices then basis = basis .. L(" · Precio caducado") end
+                            if (entry.value.vendorFallback or 0) > 0 then basis = L(" · Vendedor: AH ausente o caducada") end
+                            if (entry.value.missing or 0) > 0 then basis = basis .. L(" · Precios faltantes") end
+                        end
                         row.number:SetText(entry.personal and "✓" or entry.perKill and "≈" or "—")
-                        row.combat:SetText(flags .. basis)
+                        local fallback = entry.personal and (entry.vendorFallback or 0) > 0
+                            or not entry.personal and entry.value and (entry.value.vendorFallback or 0) > 0
+                        row.combat:SetText(fallback and basis or flags .. basis)
                     end
                 end
             end
@@ -542,10 +560,7 @@ function navigation.setup(spots, ui, actions)
                 footer:SetPoint("TOPLEFT",122,-582-shift)
                 empty:ClearAllPoints()
                 empty:SetPoint("TOPLEFT",24,-235-shift)
-                for i,row in ipairs(rows) do
-                    row:ClearAllPoints()
-                    row:SetPoint("TOPLEFT",18,-189-(i-1)*63-shift)
-                end
+                if layoutTop then layoutTop() end
                 fitTop()
             end
             results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence, favorites)
@@ -553,7 +568,7 @@ function navigation.setup(spots, ui, actions)
             results = navigation.groupTop(results, expandedGroups)
             source:SetText(evidence == "personal" and L("Mediciones en solitario · oro/h potencial")
                 or evidence == "estimate" and L("Valor por baja · Forever primero · sin ritmo medido")
-                or L("Primero oro/h medido · después valor por baja"))
+                or L("Primero oro/h del historial · después valor por baja"))
             for _, tab in ipairs(tabDefinitions) do
                 local key, caption = tab[1], tab[2]
                 local widget = evidenceTabs[key]
@@ -649,6 +664,7 @@ function navigation.setup(spots, ui, actions)
             row:SetSize(518, 58)
             row:SetPoint("TOPLEFT", 18, -189 - (i - 1) * 63)
             local background = row:CreateTexture(nil, "BACKGROUND")
+            row.background = background
             background:SetAllPoints()
             background:SetColorTexture(.078, .105, .15, i % 2 == 0 and .95 or .75)
             row.accent = accent(row, 0, 3, 3, 52, .28, .38, .52)
@@ -709,9 +725,107 @@ function navigation.setup(spots, ui, actions)
                 elseif mouseButton == "LeftButton" then mapRoute()
                 elseif mouseButton == "RightButton" then openHUD() end
             end))
+            if addon.visual then addon.visual.card(row) end
+            -- Native models are loaded only for visible modern cards with a known NPC.
+            local portrait, model, fallback, countLabel, cycle, ids, current
+            function row.updatePortrait(entry)
+                local modern = addon.visual and addon.visual.modern
+                if not modern then
+                    if portrait then portrait:Hide(); row.portraitKey = nil; if model then model:Hide() end end
+                    return
+                end
+                if not portrait then
+                    portrait = CreateFrame("Button", nil, row)
+                    portrait:SetSize(84, 76)
+                    portrait:SetPoint("TOPLEFT", 12, -12)
+                    local border = portrait:CreateTexture(nil, "BACKGROUND")
+                    border:SetAllPoints(); border:SetColorTexture(.29,.16,.06,1)
+                    -- Keep the fallback above the model until the client reports a load.
+                    fallback = CreateFrame("Frame", nil, portrait)
+                    fallback:SetAllPoints(portrait)
+                    local fallbackIcon = fallback:CreateTexture(nil, "ARTWORK")
+                    fallbackIcon:SetPoint("CENTER"); fallbackIcon:SetSize(56,56)
+                    fallbackIcon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+                    local ok, result = pcall(CreateFrame, "PlayerModel", nil, portrait)
+                    if ok and result and result.SetCreature then
+                        model = result
+                        model:SetPoint("TOPLEFT", 3, -3); model:SetSize(78, 66)
+                        if fallback.SetFrameLevel and model.GetFrameLevel then
+                            local level = model:GetFrameLevel()
+                            if finite(level) then fallback:SetFrameLevel(level + 1) end
+                        end
+                        if model.SetScript then
+                            pcall(model.SetScript, model, "OnModelLoaded", function() fallback:Hide() end)
+                        end
+                    end
+                    countLabel = portrait:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+                    countLabel:SetPoint("BOTTOM",0,0)
+                    portrait:SetScript("OnClick", function()
+                        if ids and #ids > 1 then
+                            current = (current or 1) % #ids + 1
+                            if model then
+                                fallback:Show()
+                                local okLoad = pcall(model.SetCreature, model, ids[current])
+                                if okLoad then model:Show() else model:Hide() end
+                            end
+                            countLabel:SetText(("%d/%d"):format(current,#ids))
+                        end
+                    end)
+                end
+                portrait:Show()
+                local value = entry and not entry.group and entry.value
+                local source = value and value.model
+                local nextIDs = source and (source.npcs or source.enemyIDs)
+                    or entry and not entry.group and entry.spot and (entry.spot.enemyIDs or entry.spot.materialNPCs or entry.spot.materialSkinNPCs)
+                local key = entry and not entry.group and (entry.spot.id .. ":" .. tostring(entry.areaIndex or 0))
+                if key ~= row.portraitKey then
+                    row.portraitKey, ids, current = key, nextIDs, 1
+                    fallback:Show()
+                    if model then model:Hide() end
+                    if model and ids and type(ids[1]) == "number" then
+                        local okLoad = pcall(model.SetCreature, model, ids[1])
+                        if okLoad then model:Show() end
+                    end
+                end
+                countLabel:SetText(ids and #ids > 1 and ("%d/%d"):format(current or 1,#ids) or "")
+            end
             rows[i] = row
         end
 
+        layoutTop = function()
+            local modern = addon.visual and addon.visual.modern
+            topWidth = modern and 1122 or 554
+            local shift = topExpanded and bridgeSpace or 0
+            top:SetSize(topWidth, topHeight + shift)
+            for i, row in ipairs(rows) do
+                row:ClearAllPoints()
+                row:SetSize(modern and 356 or 518, modern and 176 or 58)
+                row.background:SetColorTexture(modern and .16 or .078, modern and .085 or .105,
+                    modern and .035 or .15, modern and .96 or (i % 2 == 0 and .95 or .75))
+                row:SetPoint("TOPLEFT", 18 + (modern and ((i-1) % 3) * 365 or 0),
+                    -189 - (modern and math.floor((i-1)/3) * 184 or (i-1)*63) - shift)
+                local function place(widget, x, y, width)
+                    widget:ClearAllPoints(); widget:SetPoint("TOPLEFT",x,y); widget:SetWidth(width)
+                end
+                place(row.number, modern and 92 or 6, modern and -53 or -21, 26)
+                place(row.title, modern and 104 or 36, -7, modern and 242 or 327)
+                place(row.sub, modern and 104 or 36, modern and -29 or -24, modern and 242 or 270)
+                place(row.combat, modern and 12 or 36, modern and -86 or -40, modern and 332 or 270)
+                place(row.amount, modern and 12 or 371, modern and -108 or -7, modern and 320 or 136)
+                row.amount:SetJustifyH(modern and "LEFT" or "RIGHT")
+                local function placeButton(widget, x, y)
+                    widget:ClearAllPoints(); widget:SetPoint("BOTTOMLEFT",x,y)
+                end
+                placeButton(row.pinButton, modern and 10 or 314, modern and 8 or 5)
+                placeButton(row.mapButton, modern and 70 or 373, modern and 8 or 5)
+                placeButton(row.hudButton, modern and 134 or 437, modern and 8 or 5)
+                placeButton(row.groupButton, modern and 10 or 381, modern and 8 or 5)
+                row.updatePortrait(row.entry)
+            end
+            fitTop()
+        end
+        if addon.visual then addon.visual.onModeChanged(layoutTop) end
+        layoutTop()
         local elapsed = 0
         top:SetScript("OnUpdate", guard(L("Actualizar Top farmeos"), function(_, delta)
             elapsed = elapsed + delta
@@ -970,7 +1084,10 @@ function navigation.setup(spots, ui, actions)
                 local rateNote = summary.goldPerHour and L("%.2f oro/h estimado%s"):format(
                     summary.goldPerHour, summary.preliminary and L(" (preliminar)") or "")
                     or active < 60 and L("Muestra corta: sin oro/h") or L("Sin oro/h")
-                timing:SetText(L("%d:%02d activos  ·  %s%s"):format(math.floor(active/60),active%60,rateNote,
+                local wall = summary.wallSeconds and math.floor(summary.wallSeconds)
+                local recorded = wall and ("%d:%02d"):format(math.floor(wall/60),wall%60) or L("desconocido")
+                timing:SetText(L("%d:%02d activos · tiempo registrado %s · %s%s"):format(
+                    math.floor(active/60),active%60,recorded,rateNote,
                     summary.partial and L("  ·  Registro parcial") or ""))
                 local g = summary.goal
                 if not g then
@@ -1070,7 +1187,7 @@ function navigation.setup(spots, ui, actions)
     local settings, refreshSettings
     local placeMinimapButton
     local function buildSettings()
-        settings = panel(UIParent, 424, 270, "TuFarmeoForeverSettings")
+        settings = panel(UIParent, 424, 365, "TuFarmeoForeverSettings")
         settings:SetFrameStrata("DIALOG")
         settings:SetPoint("CENTER")
         settings:EnableMouse(true)
@@ -1098,13 +1215,13 @@ function navigation.setup(spots, ui, actions)
         for _, option in ipairs({{"auto", auto, 168, 22}, {"es", "Español", 98, 198}, {"en", "English", 98, 304}}) do
             local key = option[1]
             local indicator = settings:CreateTexture(nil, "ARTWORK")
-            indicator:SetPoint("BOTTOMLEFT", option[4] + 5, 159)
+            indicator:SetPoint("BOTTOMLEFT", option[4] + 5, 254)
             indicator:SetSize(option[3] - 10, 2)
             indicator:SetColorTexture(.33, .91, .78, 1)
             indicators[key] = indicator
-            choices[key] = button(settings, option[2], option[3], option[4], 163, function() selectLanguage(key) end)
+            choices[key] = button(settings, option[2], option[3], option[4], 258, function() selectLanguage(key) end)
         end
-        apply = button(settings, L("Aplicar y recargar"), 184, 120, 22, function()
+        apply = button(settings, L("Aplicar y recargar"), 184, 120, 187, function()
             if selected == addon.language then return end
             if InCombatLockdown and InCombatLockdown() then
                 note:SetText(L("Espera a salir de combate."))
@@ -1115,15 +1232,45 @@ function navigation.setup(spots, ui, actions)
             local reload = ReloadUI or C_UI and C_UI.Reload
             if reload then reload() end
         end)
-        accent(settings, 22, 163, 380, 1, .21, .27, .35)
-        label(settings, "GameFontHighlight", 22, -182, 160):SetText(L("Moneda del minimapa"))
-        button(settings, L("Restablecer posición"), 174, 228, 63, function()
+        accent(settings, 22, 188, 380, 1, .21, .27, .35)
+        label(settings, "GameFontHighlight", 22, -213, 175):SetText(L("Interfaz"))
+        local mode = CreateFrame("Button", "TuFarmeoForeverModeToggle", settings)
+        mode:SetSize(196, 26)
+        mode:SetPoint("TOPLEFT", 206, -207)
+        local track = mode:CreateTexture(nil, "BACKGROUND")
+        track:SetAllPoints(); track:SetColorTexture(.07,.11,.16,1)
+        local knob = mode:CreateTexture(nil, "ARTWORK")
+        knob:SetSize(96, 22); knob:SetColorTexture(.18,.43,.44,1)
+        local classic = mode:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        classic:SetPoint("LEFT", 10, 0); classic:SetText(L("Clásico"))
+        local modern = mode:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        modern:SetPoint("RIGHT", -10, 0); modern:SetText(L("Moderno"))
+        local reduce = CreateFrame("CheckButton", "TuFarmeoForeverReduceMotion", settings, "UICheckButtonTemplate")
+        reduce:SetSize(24,24); reduce:SetPoint("TOPLEFT", 20, -246)
+        label(settings, "GameFontHighlight", 50, -250, 340):SetText(L("Movimiento reducido"))
+        local function refreshVisual()
+            local isModern = addon.visual.modern
+            knob:ClearAllPoints()
+            knob:SetPoint(isModern and "RIGHT" or "LEFT", isModern and -2 or 2, 0)
+            classic:SetTextColor(1, 1, 1); modern:SetTextColor(1, 1, 1)
+            reduce:SetChecked(addon.visual.reduced == true)
+        end
+        mode:SetScript("OnClick", function()
+            addon.visual.setMode(not addon.visual.modern); refreshVisual()
+        end)
+        reduce:SetScript("OnClick", function()
+            addon.visual.setReduced(reduce:GetChecked() == true); refreshVisual()
+        end)
+        accent(settings, 22, 282, 380, 1, .21, .27, .35)
+        label(settings, "GameFontHighlight", 22, -316, 180):SetText(L("Moneda del minimapa"))
+        button(settings, L("Restablecer posición"), 174, 228, 20, function()
             TuFarmeoForeverDB.minimapDirection = nil
             if placeMinimapButton then placeMinimapButton() end
         end)
         refreshSettings = function()
             selectLanguage(addon.language)
-            local scale = math.min(1, (UIParent:GetWidth() - 16) / 424, (UIParent:GetHeight() - 16) / 270)
+            refreshVisual()
+            local scale = math.min(1, (UIParent:GetWidth() - 16) / 424, (UIParent:GetHeight() - 16) / 365)
             if scale > 0 then settings:SetScale(scale) end
         end
     end
@@ -1232,7 +1379,7 @@ function navigation.setup(spots, ui, actions)
         rim:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
         minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
 
-        local width, height = 474, 303
+        local width, height = 474, 371
         menu = panel(UIParent, width, height, "TuFarmeoForeverMenu")
         menu:SetFrameStrata("DIALOG")
         menu:EnableMouse(true)
@@ -1270,6 +1417,7 @@ function navigation.setup(spots, ui, actions)
         divider:SetSize(434,1)
         divider:SetColorTexture(.21,.27,.35,1)
         local refreshSessionCard
+        local menuCards = {}
         local entries = {
             {L("Top farmeos"), L("Combate según tu nivel y oro por hora"), showTop, "top", "Ability_DualWield"},
             {L("Abrir HUD"), "", actions.session, "coin", "INV_Misc_Coin_01"},
@@ -1277,6 +1425,7 @@ function navigation.setup(spots, ui, actions)
             {L("Materiales"), L("Rutas y precios de subasta"), actions.materials, "ore", "INV_Misc_Bag_10"},
             {L("Historial"), L("Resultados y botín de cada sesión"), showJournal, "journal", "INV_Misc_Book_09"},
             {L("Cómo empezar"), L("Aprende a elegir y medir una ruta"), showHelp, "compass", "INV_Misc_Map_01"},
+            {L("Fabricación"), L("Costes y márgenes de recetas"), actions.crafting, "ore", "Trade_Engineering"},
         }
         for i, entry in ipairs(entries) do
             local card = CreateFrame("Button", nil, menu)
@@ -1332,13 +1481,18 @@ function navigation.setup(spots, ui, actions)
                 menu:Hide()
                 action()
             end))
+            if addon.visual then addon.visual.card(card); menuCards[i] = card end
         end
-        menu:SetScript("OnShow", refreshSessionCard)
+        menu:SetScript("OnShow", function()
+            refreshSessionCard()
+            if addon.visual then for i, card in ipairs(menuCards) do addon.visual.enter(card, i - 1) end end
+        end)
         actions.watchSession(function()
             if menu:IsVisible() then refreshSessionCard() end
         end)
         local function openMenu()
             if settings then settings:Hide() end
+            if addon.crafting then addon.crafting.close() end
             if GameTooltip and GameTooltip:IsOwned(minimapButton) then GameTooltip:Hide() end
 
             if top then top:Hide() end

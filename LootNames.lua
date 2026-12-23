@@ -92,6 +92,7 @@ local items = {
     [20424] = {"Carne de gusano de arena", "Sandworm Meat"},
     [20768] = {"Bolsa de mocos", "Oozing Bag"},
     [20769] = {"Moquillo desagradable", "Disgusting Oozeling"},
+    [21228] = {"Valija reforzada con mitril", "Mithril Bound Trunk", "Baúl de mitril abollado"},
     [21150] = {"Valija reforzada con hierro", "Ironbound Trunk", "Iron Bound Trunk", "Ironbound Trunk, Heavy Iron Bound Trunk"},
     [248549] = {"Cajón arrebatado", "Waylaid Supplies", "Waylaid Crate"},
     [251524] = {"Descarrioaleta", "Whimsyfin"},

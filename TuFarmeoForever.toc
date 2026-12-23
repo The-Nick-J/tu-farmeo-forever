@@ -3,12 +3,13 @@
 ## Notes: Combat routes, materials and gold per hour in WoW Forever.
 ## Notes-esES: Rutas de combate, materiales y oro por hora en WoW Forever.
 ## Notes-esMX: Rutas de combate, materiales y oro por hora en WoW Forever.
-## Version: 2.0.0-beta.2
+## Version: 2.0.0-beta.3
 ## IconTexture: Interface\AddOns\TuFarmeoForever\Data\Icons\compass.tga
 ## OptionalDeps: OpenMap, TuFarmeoForeverLocal, Auctionator
 ## SavedVariables: TuFarmeoForeverDB
 
 Localization.lua
+Visual.lua
 Presentation.lua
 Spots.lua
 LootNames.lua
@@ -28,6 +29,7 @@ Data/MaterialGatherEvidence.lua
 Data/MaterialGatherStacks.lua
 Catalog.lua
 Market.lua
+Crafting.lua
 Materials.lua
 MaterialsUI.lua
 Session.lua

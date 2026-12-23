@@ -229,6 +229,7 @@ function ui.setup(spots, widgets, actions)
             row:SetScript("OnClick", guard(L("Seleccionar material"), function(self)
                 if self.item then select = self.item[1]; refresh() end
             end))
+            if addon.visual then addon.visual.card(row) end
             rows[i] = row
         end
 
@@ -512,9 +513,11 @@ function ui.setup(spots, widgets, actions)
             if page < pages then following:Enable() else following:Disable() end
             for i, row in ipairs(rows) do
                 row.item = matches[(page - 1) * pageSize + i]
+                if addon.visual then addon.visual.deal(row, row.item and row.item[1], i - 1) end
                 row:SetShown(row.item ~= nil)
                 if row.item then
                     local on = selectedItem == row.item
+                    if addon.visual then addon.visual.select(row, on) end
                     row.bg:SetColorTexture(on and .19 or .075, on and .15 or .10, on and .09 or .145, 1)
                     row.name:SetText(materials.name(row.item[1]))
                 end

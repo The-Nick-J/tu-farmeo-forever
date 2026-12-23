@@ -617,7 +617,12 @@ UIParent:SetSize(430,360)
 SlashCmdList.TUFARMEOFOREVER("top FRIA zona 20")
 local top = assert(TuFarmeoForeverTop)
 assert(top:IsShown())
-closeTo(top.scale,(360-16)/614)
+closeTo(top.scale,math.min((430-16)/1122,(360-16)/614))
+for _, card in ipairs(top.children) do
+    if type(card.entry) == "table" then
+        assert(card.width == 356 and card.height == 176, "modern cards use the compact grid")
+    end
+end
 local searchBox = assert(TuFarmeoForeverTopSearch)
 local function oneTopRow(id, area)
     local match
@@ -680,7 +685,7 @@ SlashCmdList.TUFARMEOFOREVER("top paño de seda")
 local materialCard = assert(TuFarmeoForeverTopMaterial)
 local goToMaterial = assert(child(materialCard, "Button", "Abrir en Materiales"))
 assert(materialCard:IsVisible() and goToMaterial:IsVisible())
-closeTo(top.scale,(386-16)/676)
+closeTo(top.scale,math.min((500-16)/1122,(386-16)/676))
 local lvl = assert(child(top, "EditBox"))
 lvl:SetText("1"); lvl.scripts.OnEnterPressed(lvl)
 click(assert(child(top, "Button", "Solo con oro/h: No")))
@@ -709,7 +714,7 @@ for _, query in ipairs({"paño", "zona 20", "999999","!"}) do
     searchBox:SetText(query)
     assert(not goToMaterial:IsVisible(),query)
 end
-closeTo(top.scale,(386-16)/614)
+closeTo(top.scale,math.min((500-16)/1122,(386-16)/614))
 searchBox:SetText("4306")
 assert(materialCard:IsVisible())
 SlashCmdList.TUFARMEOFOREVER("materiales 4306")

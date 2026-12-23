@@ -258,6 +258,55 @@ local function checkCalibration(force)
     if not tier or tier ~= active.gatherTier then active.inconsistentTier = true end
 end
 
+-- A pooled drop profile for several NPCs may have a different mix from the
+-- player's kills. Only calibrate against a sector with one explicit NPC.
+function session.paceNPC(model)
+    local npcs = model and (model.npcs or model.enemyIDs)
+    if model and not model.classic and not model.skinning and type(npcs) == "table" and #npcs == 1 then
+        return scopeMapID(npcs[1])
+    end
+end
+
+local combatEvent = "COMBAT_LOG_EVENT_UNFILTERED"
+local combatFrame
+
+local function stopPaceCapture()
+    if combatFrame and combatFrame.UnregisterEvent then combatFrame:UnregisterEvent(combatEvent) end
+end
+
+local function startPaceCapture(npc)
+    if not (persistence and persistence.combatDiagnostic == true and active.combatScope and active.areaIndex and active.sectorOutline and scopeMapID(npc)
+        and type(UnitGUID) == "function" and type(CombatLogGetCurrentEventInfo) == "function") then return end
+    local guid = plain(UnitGUID("player"))
+    if type(guid) ~= "string" or guid ~= active.character then return end
+    local ok, registered = pcall(combatFrame.RegisterEvent, combatFrame, combatEvent)
+    if ok and registered ~= false then
+        active.pace = {npc = npc, player = guid, kills = 0, seen = {}}
+    end
+end
+
+local function observeKill()
+    local pace = active and active.pace
+    if not pace or pace.invalid or active.pausedAt then return end
+    local ok, _, kind, _, source, _, _, _, target = pcall(CombatLogGetCurrentEventInfo)
+    if not ok or type(plain(kind)) ~= "string" then pace.invalid = true; return end
+    if kind ~= "PARTY_KILL" then return end
+    source, target = plain(source), plain(target)
+    if type(source) ~= "string" then pace.invalid = true; return end
+    if source ~= pace.player then return end
+    if type(target) ~= "string" then pace.invalid = true; return end
+    local npc = tonumber(target:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-[%da-fA-F]+$"))
+    if not npc then return end
+    checkScope(false)
+    checkCalibration(false)
+    if active.pausedAt or active.sectorInvalid or active.nonSolo or active.unverifiedGroup then return end
+    -- Evidence the client emitted attributable kills, even if this NPC differs.
+    pace.observed = true
+    if npc ~= pace.npc or pace.seen[target] then return end
+    if pace.kills >= 10000 then pace.invalid = true; return end
+    pace.seen[target], pace.kills = true, pace.kills + 1
+end
+
 local function calibrationID()
     local wall = GetServerTime and scopeMapID(GetServerTime())
     if not wall then return end
@@ -327,7 +376,7 @@ local function flushReward(current, notify)
     current.bestReward = math.max(current.bestReward, value)
     current.streak = current.lastPickup and batch.time - current.lastPickup <= 7 and current.streak + 1 or 1
     current.lastPickup = batch.time
-    if notify then onReward(value, batch.coins, current.streak, special, coinsSpecial) end
+    if notify then onReward(value, batch.coins, current.streak, special, coinsSpecial, batch.quality) end
 end
 
 function session.setManualPause(paused)
@@ -378,6 +427,12 @@ local function addLoot(text, lineID, trusted)
     end
     active.changed = true
     recordReward(nil, itemString, units)
+    if active.batch and GetItemInfo then
+        local quality = select(3, GetItemInfo(link))
+        if type(quality) == "number" and quality >= 2 and quality <= 4 then
+            active.batch.quality = math.max(active.batch.quality or 0, quality)
+        end
+    end
 end
 
 local function correlateMoney(current)
@@ -443,6 +498,7 @@ function session.start(spotID, profile)
         character = profile.character, level = profile.level, class = profile.class,
         profession = profile.profession, scopeMap = scopeMapID(profile.scopeMap),
         combatScope = profile.combatScope == true and scopeMapID(profile.scopeMap) ~= nil,
+        paceNPC = scopeMapID(profile.paceNPC),
         combatRunID = profile.combatScope and calibrationID() or nil, areaIndex = scopeMapID(profile.areaIndex), sectorOutline = profile.sectorOutline,
         materialID = scopeMapID(profile.materialID), gatherTier = scopeMapID(profile.gatherTier),
         gatherProfession = profile.gatherProfession, gatherThresholds = profile.gatherThresholds,
@@ -455,6 +511,7 @@ function session.start(spotID, profile)
     checkScope(false)
     syncTransactionPause()
     checkCalibration(true)
+    startPaceCapture(profile.paceNPC)
 end
 
 function session.running()
@@ -554,6 +611,41 @@ function session.personalProgress(count, seconds)
         math.min(seconds, minTime) / 60, minTime / 60)
 end
 
+local function comparableRun(entry, character, level, class, area, now)
+    local captured = nonnegative(entry.capturedAt)
+    local age = now and captured and now - captured
+    return entry.capture == "loot" and entry.character == character
+        and type(entry.level) == "number" and type(level) == "number" and math.abs(entry.level - level) <= 2
+        and (not class or entry.class == class) and age and age >= 0 and age <= 30 * 86400
+        and nonnegative(entry.seconds) and entry.seconds >= minRun
+        and entry.combatScope == true and entry.groupChecked == true and not entry.nonSolo and not entry.unverifiedGroup
+        and entry.areaIndex == area and (not area or entry.sectorVerified == true)
+        and type(entry.combatRunID) == "string" and entry.combatRunID ~= ""
+end
+
+-- Diagnostic rate of recorded player-attributed events only. The API gives no
+-- coverage guarantee for pets, guardians, shared tags or filtered events.
+-- Keep this rate out of economic estimates and ranking.
+function session.recordedKillPace(sessionsBySpot, spotID, character, level, class, area, npc)
+    if not character or not scopeMapID(area) or not scopeMapID(npc) then return end
+    local now = GetServerTime and nonnegative(plain(GetServerTime()))
+    local kills, seconds, wallSeconds, count, seen = 0, 0, 0, 0, {}
+    for _, entry in ipairs((sessionsBySpot or {})[spotID] or {}) do
+        if comparableRun(entry, character, level, class, area, now) and not seen[entry.combatRunID]
+            and entry.paceNPC == npc then
+            seen[entry.combatRunID] = true
+            local n, wall = nonnegative(entry.recordedKills), nonnegative(entry.wallSeconds)
+            -- No attributable event is ambiguous. Abstain instead of dropping
+            -- potentially slow runs from the denominator.
+            if not n or n % 1 ~= 0 or n > 10000 or not wall or wall < entry.seconds then return end
+            kills, seconds, wallSeconds, count = kills + n, seconds + entry.seconds, wallSeconds + wall, count + 1
+        end
+    end
+    if count >= minRuns and seconds >= minTime and kills > 0 then
+        return kills * 3600 / seconds, kills, seconds, count, kills * 3600 / wallSeconds
+    end
+end
+
 function session.personalRate(sessionsBySpot, spotID, character, level, class, areaIndex)
     if not character then return end
     -- The quote is valid only during this recalculation, never across AH scans.
@@ -561,17 +653,9 @@ function session.personalRate(sessionsBySpot, spotID, character, level, class, a
     local seconds, copper, count, missingQuotes = 0, 0, 0, 0
     local now = GetServerTime and nonnegative(plain(GetServerTime()))
     for _, entry in ipairs((sessionsBySpot or {})[spotID] or {}) do
-        local captured = nonnegative(entry.capturedAt)
-        local age = now and captured and now - captured
-        local levelDistance = type(entry.level) == "number" and type(level) == "number"
-            and math.abs(entry.level - level) or math.huge
-        if entry.capture == "loot" and entry.character == character and levelDistance <= 2
-            and (not class or entry.class == class) and age and age >= 0 and age <= 30 * 86400
-            and nonnegative(entry.seconds) and entry.seconds >= minRun
-            and entry.combatScope == true and entry.groupChecked == true and not entry.nonSolo and not entry.unverifiedGroup
-            and entry.areaIndex == areaIndex and (not areaIndex or entry.sectorVerified == true)
+        if comparableRun(entry, character, level, class, areaIndex, now)
             and entry.captureAvailable == true and entry.skipped == 0 and type(entry.loot) == "table"
-            and nonnegative(entry.coinsCopper) and type(entry.combatRunID) == "string" and not seen[entry.combatRunID] then
+            and nonnegative(entry.coinsCopper) and not seen[entry.combatRunID] then
             local value, complete, fallback = entry.coinsCopper, true, 0
             for _, item in pairs(entry.loot) do
                 local quantity = tonumber(item.quantity) or 0
@@ -588,7 +672,7 @@ function session.personalRate(sessionsBySpot, spotID, character, level, class, a
                     complete = false
                     break
                 end
-                if source == "vendedor" and quote.tradeable and not quote.auctionUnitCopper then fallback = fallback + 1 end
+                if source == "vendedor" and quote.tradeable and quote.auctionStatus ~= "current" then fallback = fallback + 1 end
                 value = value + stackValue
             end
             if complete then
@@ -632,6 +716,8 @@ function session.recap(entry)
         paused=nonnegative(entry.pausedSeconds) or 0}
     r.partial = entry.captureAvailable ~= true or r.missing > 0 or r.skipped > 0
     if r.coins and r.vendor and r.auction then r.total = r.coins+r.vendor+r.auction end
+    local recordedPause = nonnegative(entry.pausedSeconds)
+    r.wallSeconds = nonnegative(entry.wallSeconds) or (r.seconds and recordedPause and r.seconds + recordedPause)
     if r.seconds and r.seconds >= 60 and r.total then
         r.goldPerHour = r.total * 3600 / r.seconds / copperPerGold
         r.preliminary = r.seconds < 300
@@ -679,9 +765,13 @@ local function snapshotEntry(duration, pausedDuration, capturedAt, ignoreGoal)
     local revision = market.revision
     local final = totals(true)
     if revision ~= market.revision then final = totals(true) end
+    local pace = active.pace
     return {
         capture = "loot", seconds = math.max(1, math.floor(duration + .5)), goal = not ignoreGoal and goalSnapshot() or nil,
         pausedSeconds = math.floor(pausedDuration + .5),
+        wallSeconds = math.max(1, math.floor(duration + pausedDuration + .5)),
+        paceNPC = active.paceNPC or pace and pace.npc,
+        recordedKills = pace and pace.observed and not pace.invalid and pace.kills or nil,
         capturedAt = capturedAt,
         character = active.character, level = active.level, class = active.class, profession = active.profession,
         deaths = active.deaths or 0, scopeMap = active.scopeMap,
@@ -716,6 +806,7 @@ function session.stop()
     flushReward(active, false)
     local duration, paused = elapsedTime(active)
     local entry = snapshotEntry(duration, paused, GetServerTime and GetServerTime())
+    stopPaceCapture()
     archive(active.spotID, entry)
     active = nil
     notifyStatus()
@@ -771,6 +862,7 @@ function session.init(sessions, guard, reward, savedState, character, profession
     history, formats, onReward = sessions, loadFormats(), reward and guard(L("Aviso de botín"), reward)
     persistence, characterAtInit, readProfessionRank = savedState, character, professionRank
     local events = CreateFrame("Frame")
+    combatFrame = events
     local lootOK, lootRegistered = pcall(events.RegisterEvent, events, lootEvent)
     local moneyOK, moneyRegistered = pcall(events.RegisterEvent, events, moneyEvent)
     local walletOK, walletRegistered = pcall(events.RegisterEvent, events, "PLAYER_MONEY")
@@ -796,6 +888,7 @@ function session.init(sessions, guard, reward, savedState, character, profession
     end))
     for event in pairs(transactionEvents) do events:RegisterEvent(event) end
     events:SetScript("OnEvent", guard(L("Sesión"), function(_, event, text, ...)
+        if event == combatEvent then observeKill(); return end
         if event == "PLAYER_LOGIN" then
             local guid = UnitGUID and plain(UnitGUID("player")) or characterAtInit
             if not active then restoreSession(guid) end
@@ -837,6 +930,7 @@ function session.init(sessions, guard, reward, savedState, character, profession
             local elapsed, paused = elapsedTime(active)
             local savedAt = GetServerTime and GetServerTime()
             local entry = snapshotEntry(elapsed, paused, savedAt)
+            stopPaceCapture()
             if persistence and savedAt and active.character then
                 persistence.activeSession = {savedAt = savedAt, entry = entry, state = {
                     spotID = active.spotID, character = active.character, level = active.level, class = active.class,
@@ -845,6 +939,7 @@ function session.init(sessions, guard, reward, savedState, character, profession
                     bestReward = active.bestReward, deaths = active.deaths, available = active.available,
                     manualPause = active.manualPause, scopeMap = active.scopeMap,
                     combatScope = active.combatScope, combatRunID = active.combatRunID, groupChecked = active.groupChecked,
+                    paceNPC = entry.paceNPC,
                     areaIndex = active.areaIndex, sectorOutline = active.sectorOutline, sectorInvalid = active.sectorInvalid,
                     materialID = active.materialID, gatherTier = active.gatherTier, nonSolo = active.nonSolo,
                     gatherProfession = active.gatherProfession, gatherThresholds = active.gatherThresholds,

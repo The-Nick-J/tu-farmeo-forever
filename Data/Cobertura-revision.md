@@ -1,0 +1,22 @@
+# Cobertura y límites de la revisión
+
+Alcance de partida, main en 8eed7ee. Las fichas son entradas de Spots.lua y Data/LocalCatalog.lua, no una lista de rutas únicas verificadas en el juego. Los conjuntos se solapan.
+
+| Categoría | Estado | Evidencia y límite |
+| --- | --- | --- |
+| Leveo y combate | Presente | 117 fichas en 36 mapas. Data/CombatLevels.lua y Data/OnlineDrops.lua aportan niveles y perfiles. 54 perfiles Forever y 26 Classic, con solapamientos de sectores. Los perfiles históricos no acreditan tasas actuales. |
+| Niveles | Presente | 64 fichas declaran minLevel y 53 no. Catalog.lua infiere el mínimo desde CombatLevels para combate abierto con foco válido. La ausencia del campo por sí sola no implica una ficha rota. Una ficha sin mínimo efectivo puede quedar visible; Navigation exige niveles enemigos válidos para puntuarla. |
+| Mapas | Presente | Data/VerifiedOutlines.lua y Data/VerifiedMarks.lua contienen contornos y marcas. Hay puntos de referencia sin polígono verificado. Las celdas observadas no son coordenadas de aparición ni rutas transitables garantizadas. |
+| Materiales y botín | Presente | Data/MaterialDrops.lua y Data/OnlineDrops.lua separan unidades por baja, aperturas y procedencia. 45 perfiles de materiales, 43 emparejados con catálogo en la revisión. La cobertura parcial y las muestras pequeñas limitan conclusiones. |
+| Pesca | Pendiente | Tres fichas explícitas: cajas de Tanaris, pez descarriado y Whimsyfin en Data/LocalCatalog.lua. Se aclaró el origen de la receta de Whimsyfin. Faltan tasas y rutas adicionales verificadas en Forever. Se corrigió el nombre del cofre de Tanaris y se dejó la habilidad 205 como referencia orientativa. [Fuente de piscinas](https://forevergoldcraft.com/guides/fishing/pools) y [referencia del cofre](https://wow-forever.gg/db/items/21228-mithril-bound-trunk/). La habilidad y frecuencia requieren validación en cliente. La [receta de Deviate](https://questing.wiki/wow-forever/items/6661/) se reporta en criaturas y se distingue del pez pescable. |
+| Desuello | Presente | Data/MaterialDrops.lua separa desuellos de bajas. 14 rutas y 26 pares ruta/material en el catálogo revisado. No son tasas por hora sin medición propia. |
+| Hierbas y minería | Presente | Data/MaterialNodes.lua contiene nodos documentados y tramos por habilidad. Materials.lua muestra escenarios de recorrido con supuestos. La posición de un nodo no confirma que esté activo. |
+| Mazmorras | Pendiente | Siete fichas generales en Data/LocalCatalog.lua incluyen SFK, cuevas, SM, ZF, Maraudon, Stratholme y Dire Maul Este. Se añadió preparación de Maraudon. No hay estimaciones verificadas por recorrido completo, entradas de cada ala ni tiempos de reinicio comparables. |
+| Objetos de misión | Mejorado | Fabricación muestra pistas de demanda de vendas, hierro y mitril. Los objetos comerciables no equivalen a ventas. Falta un catálogo completo por misión y facción. |
+| Recetas y patrones | Presente | Data/LocalCatalog.lua incluye ejemplos de fórmulas y vendedores. La disponibilidad, existencias y versión deben comprobarse. Falta verificar el inventario completo y las rutas de cada fórmula. |
+| Fabricación | Mejorado | Crafting.lua añade siete recetas de primeros auxilios, minería y cocina con costes y márgenes condicionados a precios disponibles. Fuentes en Fuentes-fabricacion.md. No cubre todas las profesiones ni cadenas recursivas. |
+| Precios y rendimiento | Presente | Market.lua consulta Auctionator, aplica comisión y descarta cotizaciones sin fecha o de más de tres días. Session.lua registra monedas y botín; Navigation.lua distingue medición personal de valor por baja. No registra ventas efectivas. |
+| Historial y evidencia | Presente | Session.lua guarda capturas por personaje y ruta, con pausas y filtros de validez. Data/Fuentes-combate.md y Data/Fuentes-materiales.md explican muestras y limitaciones. Las sesiones parciales pueden quedar fuera de la calibración. |
+| Verificación en juego | No verificable aquí | Comprobar mapas, oficios, recetas aprendidas, precios y ventas requiere cliente y subasta reales. |
+
+Los datos de referencia Classic se mantienen identificados como históricos. Las fuentes de observación y sus licencias figuran en Fuentes-combate.md, Fuentes-materiales.md y los avisos LICENSE correspondientes. No se han añadido coordenadas ni tasas sin evidencia.

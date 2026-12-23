@@ -1,0 +1,27 @@
+# Cálculo actual de rendimiento
+
+Esta revisión describe el código existente. No se modificaron las fórmulas de oro/h.
+
+## Valor de referencia por baja
+
+[Market.lua](../Market.lua#L308), función market.estimate, elige el perfil del sector si existe. Usa unidades por baja de cada objeto, no la probabilidad de aparición por sí sola. Para cada objeto, itemValue compara el precio de venta al comerciante en cobres con el precio unitario de subasta vigente menos comisión. Solo considera subasta cuando el valor neto supera al del comerciante. El precio de comerciante procede del cliente o de la muestra cuando el cliente no lo facilita. Un objeto no comerciable o una variante sin precio exacto no recibe una cotización genérica de subasta.
+
+La comisión es precio menos ceil(precio / 20), en cobres, según market.netAuctionCopper. Un precio unitario válido debe ser positivo y tener edad conocida de hasta 3 días. Si está antiguo, ausente o no tiene fecha, no se suma como subasta. Si hay precio de vendedor se usa como alternativa. Si tampoco existe, queda sin valor. El perfil puede incluir monedas medias por baja en cobres. Se divide cada valor por 10.000 para expresarlo en oro. La suma de moneda, vendedor y subasta da oro por baja. La referencia de ritmo del perfil solo alimenta campos heredados, sin convertirse en una medición real para el ranking actual.
+
+Ejemplo hipotético reproducible con 20 cobres de monedas por baja y 0,5 unidades por baja de un objeto que se vende a 100 cobres al comerciante o a 1.000 en subasta vigente. Subasta neta = 1.000 - ceil(1.000 / 20) = 950. Valor esperado = 20 + 0,5 × 950 = 495 cobres = 0,0495 oro por baja. No se deduce oro/h sin velocidad observada. Si la subasta está caducada, el valor es 20 + 0,5 × 100 = 70 cobres.
+
+## Sesiones personales
+
+[Session.lua](../Session.lua#L89) mide GetTime - inicio - segundos pausados, incluyendo la pausa actual. Las pausas pueden deberse al usuario, AFK, transacciones o alcance de mapa. El archivo guarda duración redondeada al segundo más cercano, mínimo un segundo, y la pausa por separado. Los eventos de botín aportan cantidades y monedas observadas. lootValue compara subasta neta de la pila con venta al comerciante. Los importes desconocidos se marcan como faltantes. El valor potencial de botín no demuestra que se haya vendido.
+
+[Session.lua](../Session.lua#L533) calcula el HUD a partir de 60 segundos activos y marca preliminar antes de 300. Fórmula en cobres: total × 3.600 / segundos / 10.000. El total incluye monedas, valor de vendedor y subasta neta. Los importes de la sesión archivada quedan registrados en snapshotEntry. Las ventas reales no se observan.
+
+[Session.lua](../Session.lua#L557) calcula la tasa personal de Top. Filtra por personaje, clase si se conoce, diferencia de nivel de hasta 2, últimos 30 días, mínimo 300 segundos activos, alcance de combate, estado de grupo comprobado y en solitario, mismo sector comprobado, captura disponible sin omisiones e identificador de combate único. Revalora cada objeto con precios actuales, excluye la sesión si falta un valor necesario y cuenta alternativas de vendedor. Suma cobres y segundos de las sesiones válidas. Exige al menos 2 sesiones y 900 segundos en conjunto. Aplica la misma conversión a oro/h. La tasa no es una media simple de tasas de sesiones.
+
+Ejemplo hipotético con dos sesiones válidas de 600 segundos activos cada una, con 80.000 y 100.000 cobres de valor potencial. Total = 180.000 × 3.600 / 1.200 / 10.000 = 54 oro/h. Si cada sesión tuvo 120 segundos de pausa, esos 240 segundos quedan fuera. Si parte del valor era subasta, sigue siendo potencial hasta vender. Si un precio cambia, la tasa personal revalorada puede cambiar, mientras el recibo histórico conserva su valor.
+
+## Orden y límites
+
+[Navigation.lua](../Navigation.lua#L148) filtra nivel mínimo, clase, equipo, profesión, grupo y acceso inicial según ajustes. El mínimo ausente parte de cero para visibilidad y puede inferirse en Catalog.lua. Para puntuar por baja se requieren niveles enemigos válidos y valor positivo. Se priorizan tasas personales válidas, de mayor a menor. Para empates o filas sin tasa se consideran presencia de valor por baja, referencia Forever antes de Classic, valor por baja descendente e índice de catálogo y sector. Las rutas con sectores pueden tener una fila separada para la medición global. Las muestras pequeñas se señalan cuando no hay al menos 30 observaciones. El indicador de concurrencia se muestra como aviso y no resta una penalización al valor. El filtro de texto usa el índice bilingüe del catálogo. Las entradas sin datos pueden quedar visibles sin puntuación. Si un proveedor antiguo no entrega valor por baja pero sí un ritmo positivo, Navigation divide los campos heredados por ese ritmo para recuperar el valor por acción. Las cotizaciones aisladas del perfil antiguo no generan por sí solas una tasa en Top.
+
+La comisión se redondea hacia arriba en cobres. Las tasas usan números Lua sin redondeo previo de presentación, salvo los segundos guardados. La interfaz redondea al formatear. La estimación no incorpora competencia real, respawn, tiempo de viaje, depósitos perdidos ni garantía de venta. Una mejora futura sería separar venta confirmada de valor potencial y medir tiempo efectivo por sector con muestras comparables. Requiere revisar el modelo antes de cambiar fórmulas.

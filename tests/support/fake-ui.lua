@@ -37,6 +37,11 @@ function methods:GetName() return self.name end
 function methods:GetStringHeight() return 12 end
 function methods:SetSize(width, height) self.width, self.height = width, height end
 function methods:SetHeight(height) self.height = height end
+function methods:SetAlpha(alpha) self.alpha = alpha end
+function methods:GetAlpha() return self.alpha or 1 end
+function methods:SetChecked(value) self.checked = value == true end
+function methods:GetChecked() return self.checked == true end
+function methods:SetRotation(value) self.rotation = value end
 function methods:SetEnabled(enabled) self.enabled=enabled end
 function methods:IsEnabled() return self.enabled ~= false end
 function methods:SetScale(scale) self.scale = scale end
