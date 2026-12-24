@@ -611,16 +611,31 @@ function session.personalProgress(count, seconds)
         math.min(seconds, minTime) / 60, minTime / 60)
 end
 
-local function comparableRun(entry, character, level, class, area, now)
+local function runIssue(entry, character, level, class, area, now)
+    if entry.capture ~= "loot" or entry.combatScope ~= true
+        or type(entry.combatRunID) ~= "string" or entry.combatRunID == "" then
+        return "Registro de combate no verificable"
+    end
+    if entry.nonSolo then return "Sesión en grupo" end
+    if entry.groupChecked ~= true or entry.unverifiedGroup then return "No se pudo confirmar que jugaras solo" end
+    if entry.areaIndex ~= area or (area and entry.sectorVerified ~= true) then return "Sector sin verificar" end
+    if not nonnegative(entry.seconds) or entry.seconds < minRun then return "Menos de %d minutos activos" end
+    if entry.character ~= character or type(entry.level) ~= "number" or type(level) ~= "number"
+        or not (math.abs(entry.level - level) <= 2) or (class and entry.class ~= class) then
+        return "Personaje, clase o nivel no comparable"
+    end
     local captured = nonnegative(entry.capturedAt)
     local age = now and captured and now - captured
-    return entry.capture == "loot" and entry.character == character
-        and type(entry.level) == "number" and type(level) == "number" and math.abs(entry.level - level) <= 2
-        and (not class or entry.class == class) and age and age >= 0 and age <= 30 * 86400
-        and nonnegative(entry.seconds) and entry.seconds >= minRun
-        and entry.combatScope == true and entry.groupChecked == true and not entry.nonSolo and not entry.unverifiedGroup
-        and entry.areaIndex == area and (not area or entry.sectorVerified == true)
-        and type(entry.combatRunID) == "string" and entry.combatRunID ~= ""
+    if not age or age < 0 or age > 30 * 86400 then return "Fuera de la ventana de 30 días" end
+end
+
+local function comparableRun(...)
+    return runIssue(...) == nil
+end
+
+local function captureIssue(entry)
+    if entry.captureAvailable ~= true or entry.skipped ~= 0 or type(entry.loot) ~= "table"
+        or not nonnegative(entry.coinsCopper) then return "Botín registrado de forma incompleta" end
 end
 
 -- Diagnostic rate of recorded player-attributed events only. The API gives no
@@ -646,16 +661,17 @@ function session.recordedKillPace(sessionsBySpot, spotID, character, level, clas
     end
 end
 
-function session.personalRate(sessionsBySpot, spotID, character, level, class, areaIndex)
+function session.personalRate(sessionsBySpot, spotID, character, level, class, areaIndex, selected)
     if not character then return end
     -- The quote is valid only during this recalculation, never across AH scans.
     local quotes, seen = {}, {}
+    local selectedIssue = selected and "Registro de combate no verificable" or nil
     local seconds, copper, count, missingQuotes = 0, 0, 0, 0
     local now = GetServerTime and nonnegative(plain(GetServerTime()))
     for _, entry in ipairs((sessionsBySpot or {})[spotID] or {}) do
-        if comparableRun(entry, character, level, class, areaIndex, now)
-            and entry.captureAvailable == true and entry.skipped == 0 and type(entry.loot) == "table"
-            and nonnegative(entry.coinsCopper) and not seen[entry.combatRunID] then
+        local issue = runIssue(entry, character, level, class, areaIndex, now) or captureIssue(entry)
+        if not issue and seen[entry.combatRunID] then issue = "Registro duplicado" end
+        if not issue then
             local value, complete, fallback = entry.coinsCopper, true, 0
             for _, item in pairs(entry.loot) do
                 local quantity = tonumber(item.quantity) or 0
@@ -678,13 +694,27 @@ function session.personalRate(sessionsBySpot, spotID, character, level, class, a
             if complete then
                 seen[entry.combatRunID] = true
                 seconds, copper, count, missingQuotes = seconds + entry.seconds, copper + value, count + 1, missingQuotes + fallback
+            else
+                issue = "Hay botín sin valor verificable"
             end
         end
+        if entry == selected then selectedIssue = issue end
     end
     if count >= minRuns and seconds >= minTime then
-        return copper * 3600 / seconds / copperPerGold, count, seconds, missingQuotes
+        return copper * 3600 / seconds / copperPerGold, count, seconds, missingQuotes, selectedIssue
     end
-    return nil, count, seconds
+    return nil, count, seconds, nil, selectedIssue
+end
+
+-- Today's eligibility is separate from the immutable historical receipt.
+function session.topReceipt(sessionsBySpot, spotID, entry, character, level, class)
+    if not character or type(entry) ~= "table" then return end
+    local rate, count, seconds, _, issue =
+        session.personalRate(sessionsBySpot, spotID, character, level, class, entry.areaIndex, entry)
+    local scope = entry.areaIndex and L("sector") or L("solo ruta")
+    if issue then return L("Top · No cuenta: %s"):format(L(issue):format(minRun / 60)), false end
+    if rate then return L("Top · Cuenta (%s) · Oro/h disponible"):format(scope), true end
+    return L("Top · Cuenta (%s) · %s"):format(scope, session.personalProgress(count, seconds)), true
 end
 
 function session.latestLoot(sessionsBySpot, spotID, character)

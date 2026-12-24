@@ -549,6 +549,7 @@ local function visibleText(text)
         if f.kind=="FontString" and f:IsVisible() and f:GetText()==text then return f end
     end
 end
+assert(visibleText("Top · No cuenta: Registro de combate no verificable"))
 local prevLoot = assert(child(historyPanel,"Button","Botín anterior"))
 local nextLoot = assert(child(historyPanel,"Button","Botín siguiente"))
 assert(visibleText("Objetos 1–3 de 5") and visibleText("Test A") and not visibleText("Test D"))

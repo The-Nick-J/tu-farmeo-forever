@@ -1054,9 +1054,16 @@ function navigation.setup(spots, ui, actions)
                 local materialID = record and record.entry.materialID
                 selectedMaterial = materialID and addon.materials.name(materialID) and materialID or nil
                 backButton:SetShown(selectedMaterial ~= nil and actions.materials ~= nil)
-                calibration:SetShown(selectedMaterial ~= nil)
+                local status, counted
                 if selectedMaterial then
-                    local status, counted = addon.materials.calibrationReceipt(record.entry.calibration)
+                    status, counted = addon.materials.calibrationReceipt(record.entry.calibration)
+                elseif record and actions.combatHistory and addon.session.topReceipt then
+                    local sessions, character = actions.combatHistory()
+                    local _, class = UnitClass("player")
+                    status, counted = addon.session.topReceipt(sessions, record.spotID, record.entry, character, playerLevel(), class)
+                end
+                calibration:SetShown(status ~= nil)
+                if status then
                     calibration:SetText(status)
                     if counted then calibration:SetTextColor(.45,.86,.72)
                     elseif counted == false then calibration:SetTextColor(1,.72,.46)
