@@ -9,6 +9,8 @@ C_Timer.NewTicker = function(interval, callback)
     return {Cancel = function() end}
 end
 local balance = 1000
+local grouped = false
+function IsInGroup() return grouped end
 function GetMoney() return balance end
 function GetServerTime() return 10000 end
 LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE = "Botín: %s", "Botín: %sx%d"
@@ -68,6 +70,7 @@ local function detailsInclude(pattern)
         if f.kind=="FontString" and f:IsVisible() and (f:GetText() or ""):find(pattern,1,true) then return true end
     end
 end
+assert(detailsInclude("Top · Faltan 4:59 activos para esta muestra"))
 assert(detailsInclude("Oro/h disponible al minuto"))
 assert(detailsInclude("Paño de seda ×2"))
 assert(not detailsInclude("6.60 oro/h"))
@@ -88,9 +91,9 @@ local fullHeight = hud:GetHeight()
 local sessionBefore = addon.session.live()
 SlashCmdList.TUFARMEOFOREVER("meta objeto Paño de seda 10")
 press("Compactar")
-assert(hud:GetHeight()==205 and fullHeight>205 and TuFarmeoForeverDB.hudCompact)
+assert(hud:GetHeight()==219 and fullHeight>219 and TuFarmeoForeverDB.hudCompact)
 assert(addon.session.live()==sessionBefore and TuFarmeoForeverDB.goalItemCount==10)
-assert(detailsInclude("Meta · 2 / 10"))
+assert(detailsInclude("Meta · 2 / 10") and detailsInclude("Top · Faltan 4:00"))
 assert(not detailsInclude("BOTÍN DE MAYOR VALOR ESTIMADO"))
 assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"))
 assert(button("Mapa"):IsVisible() and button("Meta"):IsVisible())
@@ -102,16 +105,28 @@ end
 assert(buttonHidden("Historial") and buttonHidden("Detalles"))
 hud:Hide()
 SlashCmdList.TUFARMEOFOREVER("")
-assert(button("Ampliar") and hud:GetHeight()==205)
+assert(button("Ampliar") and hud:GetHeight()==219)
 press("Pausar")
 advance(20); tick()
 assert(value("TIEMPO ACTIVO")=="01:00")
 assert(value("ORO/H ESTIMADO")=="7.80")
 press("Ampliar")
-assert(hud:GetHeight()==321 and not TuFarmeoForeverDB.hudCompact)
+assert(hud:GetHeight()==335 and not TuFarmeoForeverDB.hudCompact)
 assert(detailsInclude("Meta · 2 / 10") and button("Historial"):IsVisible())
 assert(addon.session.live()==sessionBefore)
+press("Continuar")
+advance(240); tick()
+assert(detailsInclude("Top · Muestra de ruta lista para guardar"))
+grouped = true
+event("GROUP_ROSTER_UPDATE")
+tick() -- even with no change in elapsed time
+assert(detailsInclude("Top · No cuenta: sesión en grupo"))
+grouped = false
+event("GROUP_ROSTER_UPDATE")
+tick()
+assert(detailsInclude("Top · No cuenta: sesión en grupo"), "a mixed run cannot regain solo eligibility")
 press("Detener")
+assert(not detailsInclude("Top · No cuenta"))
 assert(value("MONEDAS RECOGIDAS")==coin(2,"Silver"))
 assert(value("BOTÍN SI LO VENDES")==coin(11,"Silver"), tostring(value("BOTÍN SI LO VENDES")) .. " | " .. table.concat(messages,"; "))
 press("Detalles")

@@ -168,7 +168,7 @@ local function button(parent, title, width, x, y, callback)
     return b
 end
 
-local hudHeight, hudWidth, compactHeight = 321, 404, 205
+local hudHeight, hudWidth, compactHeight = 335, 404, 219
 local function hudButton(parent, title, width, x, y, primary, callback)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(width, 26)
@@ -197,6 +197,7 @@ local paceValue, lootValue, goalLine, goalTrack, goalFill, pauseButton
 local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout, goalButton, goalPopup
 local showSearch, openSpotMap
 local detailsOpen, hudTicker = false, nil
+local lastTopSample
 local lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, lastPauseReason, personalSummary
 local function setTextIfChanged(label, text)
     if label:GetText() == text then return false end
@@ -423,6 +424,7 @@ end
 
 local function refreshTimer(force)
     local total, elapsed, paused, pauseReason = session.live()
+    local sample, sampleState = session.topLiveStatus(elapsed, total)
     local saved = false
     local result
     local spot = spots[selected]
@@ -448,8 +450,16 @@ local function refreshTimer(force)
     local seconds = math.floor(elapsed or 0)
     local coins, skipped = total and total.coins, total and total.skipped
     if not force and seconds == lastSeconds and total == lastTotal and coins == lastCoins
-        and skipped == lastSkipped and paused == lastPaused and pauseReason == lastPauseReason then return end
+        and skipped == lastSkipped and paused == lastPaused and pauseReason == lastPauseReason and sample == lastTopSample then return end
     lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, lastPauseReason = seconds, total, coins, skipped, paused, pauseReason
+    lastTopSample = sample
+    hud.topSampleLine:SetShown(sample ~= nil)
+    if sample then
+        setTextIfChanged(hud.topSampleLine, sample)
+        if sampleState == "ready" then hud.topSampleLine:SetTextColor(.45, .86, .72)
+        elseif sampleState == "excluded" then hud.topSampleLine:SetTextColor(1, .72, .46)
+        else hud.topSampleLine:SetTextColor(.68, .74, .83) end
+    end
     local coinsCopper = total and (total.coins or 0) or 0
     local lootPotentialCopper = total and ((total.vendor or 0) + (total.auction or 0)) or 0
     local copper = coinsCopper + lootPotentialCopper
@@ -747,13 +757,17 @@ local function buildHUD()
     paceValue:SetTextColor(.44, .92, .79)
     status = makeLabel(hud, "GameFontHighlightSmall", 16, -197, 372)
     status:SetMaxLines(1)
-    goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -217, 372)
+    hud.topSampleLine = makeLabel(hud, "GameFontHighlightSmall", 16, -211, 372)
+    hud.topSampleLine:SetMaxLines(1)
+    hud.topSampleLine:SetText("")
+    hud.topSampleLine:Hide()
+    goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -231, 372)
     goalLine:SetMaxLines(1)
     goalLine:SetTextColor(.68, .72, .80)
-    goalTrack = plate(16, 234, 372, 3, .15, .18, .24)
-    goalFill = plate(16, 234, 1, 3, .91, .67, .31)
+    goalTrack = plate(16, 248, 372, 3, .15, .18, .24)
+    goalFill = plate(16, 248, 1, 3, .91, .67, .31)
     goalFill:SetDrawLayer("ARTWORK")
-    details = makeLabel(hud, "GameFontHighlightSmall", 16, -251, 372)
+    details = makeLabel(hud, "GameFontHighlightSmall", 16, -265, 372)
     details:SetSpacing(3)
     local close = CreateFrame("Button", nil, hud, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -3, -2)
@@ -954,9 +968,10 @@ local function buildHUD()
             c.value:SetFontObject(compact and "GameFontHighlightSmall" or "GameFontHighlightLarge")
         end
         place(status, 16, compact and 140 or 197)
-        place(goalLine, 16, compact and 155 or 217)
-        place(goalTrack, 16, compact and 168 or 234)
-        place(goalFill, 16, compact and 168 or 234)
+        place(hud.topSampleLine, 16, compact and 154 or 211)
+        place(goalLine, 16, compact and 169 or 231)
+        place(goalTrack, 16, compact and 182 or 248)
+        place(goalFill, 16, compact and 182 or 248)
         local function action(widget, x)
             widget:ClearAllPoints()
             widget:SetPoint("BOTTOMLEFT", x, compact and 7 or 46)

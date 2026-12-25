@@ -606,6 +606,24 @@ function session.live()
     return active.totals, elapsed, paused, reason
 end
 
+-- Read-only HUD preview after live() has refreshed the evidence.
+-- Today's market and the full sample are still evaluated when Top is opened.
+function session.topLiveStatus(elapsed, total)
+    if not active or not active.combatScope or not total then return end
+    if not active.combatRunID then return L("Top · Registro no verificable"), "excluded" end
+    if active.nonSolo then return L("Top · No cuenta: sesión en grupo"), "excluded" end
+    if active.unverifiedGroup or not active.groupChecked then return L("Top · No cuenta: solitario sin confirmar"), "excluded" end
+    if active.sectorInvalid then return L("Top · No cuenta: sector sin verificar"), "excluded" end
+    if not total.available or total.skipped > 0 then return L("Top · No cuenta: captura incompleta"), "excluded" end
+    if total.missing > 0 then return L("Top · Botín pendiente de valoración"), "waiting" end
+    local remaining = math.ceil(minRun - (elapsed or 0))
+    if remaining > 0 then
+        return L("Top · Faltan %d:%02d activos para esta muestra"):format(math.floor(remaining/60), remaining%60), "waiting"
+    end
+    return active.areaIndex and L("Top · Muestra de sector lista para guardar")
+        or L("Top · Muestra de ruta lista para guardar"), "ready"
+end
+
 function session.personalProgress(count, seconds)
     return L("%d/%d sesiones · %.1f/%d min activos"):format(math.min(count, minRuns), minRuns,
         math.min(seconds, minTime) / 60, minTime / 60)
