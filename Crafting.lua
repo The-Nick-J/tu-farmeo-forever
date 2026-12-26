@@ -29,13 +29,18 @@ end
 -- used as purchase costs. Only a current AH quote supplies a purchase cost.
 function crafting.evaluate(recipe, getQuote, netAuction)
     local result = {inputs={}, complete=true}
-    local cost = 0
+    local cost, rawNet, rawQuoted = 0, 0, true
     for _, input in ipairs(recipe.inputs) do
         local quote = getQuote(input[1]) or {}
         local unit = quote.auctionStatus == "current" and quote.auctionUnitCopper or nil
         if not validMoney(unit) then unit = nil end
         result.inputs[#result.inputs+1] = {id=input[1], count=input[2], unit=unit, status=quote.auctionQuote and quote.auctionQuote.status or quote.auctionStatus}
         if unit then cost = cost + unit * input[2] else result.complete = false end
+        if unit and quote.tradeable == true then
+            rawNet = rawNet + netAuction(unit) * input[2]
+        else
+            rawQuoted = false
+        end
     end
     if result.complete then result.cost = cost end
     local output = getQuote(recipe.output) or {}
@@ -44,6 +49,8 @@ function crafting.evaluate(recipe, getQuote, netAuction)
         result.auction = netAuction(output.auctionUnitCopper) * recipe.count
     end
     result.outputStatus = output.auctionStatus
+    if rawQuoted then result.rawAuction = rawNet end
+    if rawQuoted and result.auction then result.craftPremium = result.auction - rawNet end
     if result.cost then
         if result.vendor then result.vendorMargin = result.vendor - result.cost end
         if result.auction then result.auctionMargin = result.auction - result.cost end
@@ -53,7 +60,8 @@ end
 
 function crafting.setup(ui, ranks)
     local L = addon.L
-    local frame, title, requirement, lines, summary, index, quest
+    local frame, title, requirement, lines, summary, index, quest, comparison, verdict
+    local lastRevision, sincePoll = nil, 0
     index = 1
     local function money(n)
         if n == nil then return L("Sin precio vigente") end
@@ -69,7 +77,9 @@ function crafting.setup(ui, ranks)
     end
     local function draw()
         local recipe = crafting.recipes[index]
-        local result = crafting.evaluate(recipe, function(id) return addon.market.sessionQuote({id=id}) end, addon.market.netAuctionCopper)
+        local market = addon.market
+        local result = crafting.evaluate(recipe, function(id) return market.sessionQuote({id=id}) end, market.netAuctionCopper)
+        lastRevision = market.revision
         local language = addon.english and 2 or 1
         title:SetText(recipe.name[language])
         local skills = ranks and ranks()
@@ -90,9 +100,25 @@ function crafting.setup(ui, ranks)
         summary[3]:SetText(L("Subasta neta") .. "  ·  " .. money(result.auction))
         summary[4]:SetText(L("Margen al vendedor") .. "  ·  " .. money(result.vendorMargin))
         summary[5]:SetText(L("Margen en subasta") .. "  ·  " .. money(result.auctionMargin))
+        local delta = result.craftPremium
+        comparison:SetText(delta and L("Ingredientes %s · Fabricado %s"):format(money(result.rawAuction), money(result.auction))
+            or L("Faltan precios vigentes o algún objeto no admite subasta."))
+        if not delta then
+            verdict:SetText(L("Sin comparación en subasta"))
+            verdict:SetTextColor(.70, .76, .84)
+        elseif delta > 0 then
+            verdict:SetText(L("Fabricar deja %s más"):format(money(delta)))
+            verdict:SetTextColor(.45, .90, .74)
+        elseif delta < 0 then
+            verdict:SetText(L("Vender los ingredientes deja %s más"):format(money(-delta)))
+            verdict:SetTextColor(.99, .76, .48)
+        else
+            verdict:SetText(L("Mismo valor estimado antes de depósitos"))
+            verdict:SetTextColor(.70, .76, .84)
+        end
     end
     local function build()
-        frame = ui.panel(UIParent, 440, 350, "TuFarmeoForeverCrafting")
+        frame = ui.panel(UIParent, 440, 437, "TuFarmeoForeverCrafting")
         frame:SetFrameStrata("DIALOG")
         frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
         frame:SetClampedToScreen(true)
@@ -103,7 +129,25 @@ function crafting.setup(ui, ranks)
         for i=1,2 do lines[i] = ui.label(frame,"GameFontHighlight",20,-98-(i-1)*23,400) end
         for i=1,5 do summary[i] = ui.label(frame,"GameFontHighlightSmall",20,-150-(i-1)*22,400) end
         quest = ui.label(frame,"GameFontHighlightSmall",20,-265,400)
-        ui.label(frame,"GameFontDisableSmall",20,-285,400):SetText(L("La receta aprendida y la venta requieren confirmación."))
+        local card = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+        card:SetPoint("TOPLEFT", 14, -287)
+        card:SetSize(412, 77)
+        card:SetColorTexture(.042, .105, .134, 1)
+        local owned = ui.label(frame,"GameFontHighlightSmall",24,-295,392)
+        owned:SetText(L("SI YA TIENES LOS INGREDIENTES · POR FABRICACIÓN"))
+        owned:SetTextColor(.66,.79,.87)
+        comparison = ui.label(frame,"GameFontHighlightSmall",24,-316,392)
+        verdict = ui.label(frame,"GameFontHighlight",24,-339,392)
+        ui.label(frame,"GameFontDisableSmall",20,-377,400):SetText(L("Estimación con comisión, sin depósitos ni ventas garantizadas."))
+        ui.label(frame,"GameFontDisableSmall",20,-393,400):SetText(L("Confirma que aprendiste la receta antes de comprar."))
+        frame:SetScript("OnUpdate", function(_, elapsed)
+            sincePoll = sincePoll + elapsed
+            if sincePoll < 1 then return end
+            sincePoll = 0
+            addon.market.poll()
+            if addon.market.revision ~= lastRevision then draw() end
+        end)
+        frame:SetScript("OnHide", function() sincePoll = 0 end)
         ui.button(frame,L("Anterior"),80,20,13,function()
             index = (index - 2) % #crafting.recipes + 1; draw()
         end)
