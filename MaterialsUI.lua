@@ -233,10 +233,20 @@ function ui.setup(spots, widgets, actions)
             rows[i] = row
         end
 
+        local activeItem
         local selectedIcon = frame:CreateTexture(nil, "ARTWORK")
         selectedIcon:SetSize(36, 36); selectedIcon:SetPoint("TOPLEFT", 297, -72); selectedIcon:SetTexCoord(.05, .95, .05, .95)
         local selectedName = field(frame, "GameFontHighlightLarge", 344, 73, 339)
         local selectedPrice = field(frame, "GameFontHighlightSmall", 344, 97, 340, gold)
+        local recipeButton = button(frame, L("Ver recetas"), 126, 552, panelHeight - 95, function()
+            if activeItem and addon.crafting and addon.crafting.open(activeItem[1], function()
+                frame:Show()
+                refresh(true)
+            end) then
+                frame:Hide()
+            end
+        end)
+        recipeButton:Hide()
         local quantityLabel = field(frame, "GameFontHighlightSmall", 297, 122, 62, mute)
         quantityLabel:SetText(L("Cantidad"))
         local quantity = CreateFrame("EditBox", "TuFarmeoForeverMaterialsQuantity", frame, "InputBoxTemplate")
@@ -359,7 +369,7 @@ function ui.setup(spots, widgets, actions)
         local marketHint = field(frame, "GameFontHighlightSmall", 18, 548, 672, mute)
         marketHint:SetText(L("Precios de Auctionator · Escanea desde la casa de subastas para actualizarlos."))
 
-        local activeItem, activeQuote, changingQuantity, cachedContext
+        local activeQuote, changingQuantity, cachedContext
         local quotes = {}
         local function modelFor(selectedItem, suppliedContext, force)
             local gathering = selectedItem[4] == "Minería" or selectedItem[4] == "Herboristería"
@@ -532,6 +542,10 @@ function ui.setup(spots, widgets, actions)
                 quantity:SetText(existingAmount and tostring(existingAmount) or "")
                 changingQuantity = false
             end
+            local recipeCount = activeItem and addon.crafting and #addon.crafting.recipesUsing(activeItem[1]) or 0
+            recipeButton:SetShown(recipeCount > 0)
+            if recipeCount > 0 then recipeButton:SetText(L("Ver recetas (%d)"):format(recipeCount)) end
+            selectedName:SetWidth(recipeCount > 0 and 200 or 339)
             quantityLabel:SetShown(activeItem ~= nil)
             quantity:SetShown(activeItem ~= nil)
             compare:SetShown(activeItem ~= nil)
@@ -693,6 +707,7 @@ function ui.setup(spots, widgets, actions)
         if not frame then openQuery = build() end
         local scale = math.min(1, (UIParent:GetWidth()-16)/704, (UIParent:GetHeight()-16)/panelHeight)
         if scale > 0 then frame:SetScale(scale) end
+        if addon.crafting and addon.crafting.close then addon.crafting.close() end
         openQuery(query, preferredSpot, onReturn)
         frame:Show()
     end, function()

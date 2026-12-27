@@ -21,6 +21,20 @@ crafting.recipes = {
         name={"Delicia de descarrioaleta sabrosa","Savory Whimsyfin Delight"}, inputs={{251524,1},{2678,1}}},
 }
 
+-- Match by item ID, never by the localized display name.
+function crafting.recipesUsing(id)
+    local matches = {}
+    for _, recipe in ipairs(crafting.recipes) do
+        for _, ingredient in ipairs(recipe.inputs) do
+            if ingredient[1] == id then
+                matches[#matches + 1] = recipe
+                break
+            end
+        end
+    end
+    return matches
+end
+
 local function validMoney(n)
     return type(n) == "number" and n >= 0 and n < math.huge and n % 1 == 0
 end
@@ -62,6 +76,8 @@ function crafting.setup(ui, ranks)
     local L = addon.L
     local frame, title, requirement, lines, summary, index, quest, comparison, verdict
     local lastRevision, sincePoll = nil, 0
+    local list, material, returnToMaterials = crafting.recipes, nil, nil
+    local context, back
     index = 1
     local function money(n)
         if n == nil then return L("Sin precio vigente") end
@@ -76,7 +92,10 @@ function crafting.setup(ui, ranks)
         return addon.lootNames.name(id, name) or name or ("#" .. id)
     end
     local function draw()
-        local recipe = crafting.recipes[index]
+        local recipe = list[index]
+        context:SetText(material and L("Con %s · Receta %d de %d"):format(itemName(material), index, #list)
+            or L("Receta %d de %d"):format(index, #list))
+        back:SetShown(returnToMaterials ~= nil)
         local market = addon.market
         local result = crafting.evaluate(recipe, function(id) return market.sessionQuote({id=id}) end, market.netAuctionCopper)
         lastRevision = market.revision
@@ -118,11 +137,17 @@ function crafting.setup(ui, ranks)
         end
     end
     local function build()
-        frame = ui.panel(UIParent, 440, 437, "TuFarmeoForeverCrafting")
+        frame = ui.panel(UIParent, 440, 465, "TuFarmeoForeverCrafting")
         frame:SetFrameStrata("DIALOG")
         frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
         frame:SetClampedToScreen(true)
         ui.label(frame,"GameFontNormalLarge",20,-18,300):SetText(L("Fabricación"))
+        context = ui.label(frame,"GameFontHighlightSmall",20,-417,400)
+        context:SetTextColor(.66,.79,.87)
+        local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", -4, -3)
+        close:SetScript("OnClick", function() crafting.close() end)
+        if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = frame:GetName() end
         title = ui.label(frame,"GameFontHighlight",20,-52,400)
         requirement = ui.label(frame,"GameFontHighlightSmall",20,-76,400)
         lines, summary = {}, {}
@@ -149,18 +174,34 @@ function crafting.setup(ui, ranks)
         end)
         frame:SetScript("OnHide", function() sincePoll = 0 end)
         ui.button(frame,L("Anterior"),80,20,13,function()
-            index = (index - 2) % #crafting.recipes + 1; draw()
+            index = (index - 2) % #list + 1; draw()
         end)
         ui.button(frame,L("Siguiente"),85,108,13,function()
-            index = index % #crafting.recipes + 1; draw()
+            index = index % #list + 1; draw()
         end)
-        ui.button(frame,L("Actualizar"),90,200,13,draw)
+        ui.button(frame,L("Actualizar"),85,200,13,draw)
+        back = ui.button(frame,L("Volver a Materiales"),134,292,13,function()
+            local resume = returnToMaterials
+            if not resume then return end
+            crafting.close()
+            resume()
+        end)
         frame:Hide()
     end
-    function crafting.open()
+    function crafting.open(id, onReturn)
+        local recipes = id and crafting.recipesUsing(id) or crafting.recipes
+        if #recipes == 0 then return false end
+        list, material, index = recipes, id, 1
+        returnToMaterials = id and type(onReturn) == "function" and onReturn or nil
         if not frame then build() end
+        local scale = math.min(1, (UIParent:GetWidth()-16)/440, (UIParent:GetHeight()-16)/465)
+        if scale > 0 then frame:SetScale(scale) end
         draw()
         frame:Show()
+        return true
     end
-    function crafting.close() if frame then frame:Hide() end end
+    function crafting.close()
+        returnToMaterials = nil
+        if frame then frame:Hide() end
+    end
 end

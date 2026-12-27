@@ -12,9 +12,12 @@ addon.market = {
     end,
     netAuctionCopper=function(n) return n-math.ceil(n/20) end,
 }
+UIParent = {GetWidth=function() return 1920 end, GetHeight=function() return 1080 end}
+CreateFrame = function() return {SetPoint=function() end, SetScript=function() end} end
 local labels, buttons, frame = {}, {}, {}
 function frame:SetFrameStrata() end
 function frame:SetPoint() end
+function frame:SetScale() end
 function frame:SetClampedToScreen() end
 function frame:SetScript(key, fn) self[key]=fn end
 function frame:CreateTexture()
@@ -31,7 +34,7 @@ local ui = {
         labels[y]=label
         return label
     end,
-    button=function(_, title, _, _, _, fn) buttons[title]=fn end,
+    button=function(_, title, _, _, _, fn) buttons[title]=fn; return {SetShown=function() end} end,
 }
 addon.crafting.setup(ui, function() return {[129]=1, complete=true} end)
 addon.crafting.open()
@@ -54,6 +57,18 @@ buttons.Siguiente()
 assert(labels[-52].text == "First Aid Kit")
 buttons.Anterior()
 assert(labels[-52].text == "Heavy Linen Bandage")
+local returned = false
+assert(not addon.crafting.open(4306, function() error("not a recipe ingredient") end))
+assert(addon.crafting.open(2589, function() returned = true end))
+assert(labels[-417].text:find("Receta 1 de 2",1,true))
+buttons.Siguiente()
+assert(labels[-52].text == "Heavy Linen Bandage")
+buttons.Siguiente()
+assert(labels[-52].text == "Linen Bandage")
+buttons["Volver a Materiales"]()
+assert(returned and not frame.visible)
+addon.crafting.open()
+assert(labels[-417].text == "Receta 1 de 7")
 addon.crafting.close()
 assert(not frame.visible)
 print("OK: crafting panel navigation, requirements and close")
