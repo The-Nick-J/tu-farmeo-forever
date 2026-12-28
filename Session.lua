@@ -546,6 +546,37 @@ function session.lootLeaders(loot)
     return leaders
 end
 
+function session.sortedLoot(loot)
+    local rows = {}
+    if type(loot) ~= "table" then return rows end
+    for key, item in pairs(loot) do
+        if type(item) == "table" and nonnegative(item.totalCopper)
+            and scopeMapID(item.itemID) and scopeMapID(item.quantity) then
+            rows[#rows + 1] = {key=tostring(key), item=item}
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.item.totalCopper ~= b.item.totalCopper then return a.item.totalCopper > b.item.totalCopper end
+        return a.key < b.key
+    end)
+    return rows
+end
+
+-- Only called by the open Details view after live() refreshed the quotes.
+-- Cache by totals identity; neither the timer nor page navigation recotizes loot.
+local lastLootTotals, lastLootRows
+function session.liveLoot(totals)
+    if not active or totals ~= active.totals then return {} end
+    if lastLootTotals == totals then return lastLootRows end
+    local items = {}
+    for key, item in pairs(active.items) do
+        local value, source = lootValue(item.quote, item.quantity)
+        items[key] = {itemID=item.id, link=item.link, quantity=item.quantity, totalCopper=value, source=source}
+    end
+    lastLootTotals, lastLootRows = totals, session.sortedLoot(items)
+    return lastLootRows
+end
+
 local function totals(snapshot)
     local result = { coins = active.coins, vendor = 0, auction = 0, missing = 0, noAuction = 0, vendorFallback = 0, quantity = 0,
         skipped = active.skipped, available = active.available }

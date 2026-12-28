@@ -142,4 +142,33 @@ local leaders = addon.session.lootLeaders({
 })
 assert(#leaders==3 and leaders[1].key=="a" and leaders[2].key=="b" and leaders[3].key=="c")
 assert(#messages==1 and messages[1]:find("meta fijada",1,true), table.concat(messages,"\n"))
+-- Multi-page live loot includes unpriced items and leaves the session running.
+local originalInfo = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(item)
+    if tostring(item):find("99004",1,true) then return nil end
+    return originalInfo(item)
+end
+press("Iniciar")
+for i=1,4 do
+    chat("CHAT_MSG_LOOT",10+i,("Botín: |Hitem:%d:0:0:0:0:0:0:0:0|h[Prueba %d]|h"):format(99000+i,i))
+end
+advance(1)
+press("Detalles")
+assert(detailsInclude("BOTÍN · 1–3 DE 4") and not detailsInclude("Prueba 4"))
+assert(button("Botín anterior").enabled == false)
+local total = addon.session.live()
+local rows = addon.session.liveLoot(total)
+assert(#rows==4 and rows[4].item.totalCopper==0)
+press("Botín siguiente")
+assert(detailsInclude("BOTÍN · 4–4 DE 4") and detailsInclude("Prueba 4 ×1 · — · sin valorar"))
+assert(button("Botín siguiente").enabled == false)
+assert(addon.session.live()==total and addon.session.liveLoot(total)==rows)
+press("Botín anterior")
+assert(detailsInclude("BOTÍN · 1–3 DE 4"))
+press("Detener")
+press("Detalles")
+press("Botín siguiente")
+assert(detailsInclude("DESGLOSE GUARDADO") and detailsInclude("Prueba 4"))
+press("Compactar")
+assert(not detailsInclude("Prueba 4") and buttonHidden("Botín siguiente"))
 io.write("OK: HUD separa monedas y botín desde el primer objeto; tasa al minuto y valores al pausar o guardar\n")
