@@ -32,7 +32,7 @@ El precio de subasta es una estimación: el addon no puede saber si un objeto se
 
 - En **Top**, **Mi historial** ordena por oro/h potencial de sesiones propias en solitario. **Estimaciones** muestra el valor por baja sin inventar bajas/h. Abre **Ver sectores** para comparar los campamentos de Tierras Inhóspitas sin mezclarlos. Las pestañas mantienen tu búsqueda.
 - En **Top**, compara primero las rutas con más evidencia. El oro por hora depende de tu ritmo y de los precios del último escaneo.
-- En el HUD ampliado, **Detalles** muestra todo el botín, incluso el que aún no tiene precio. Usa **Botín anterior/siguiente** para recorrerlo sin parar el cronómetro.
+- En el HUD ampliado, **Detalles** muestra todo el botín, incluso el que aún no tiene precio. Usa **Botín anterior/siguiente** para recorrerlo sin parar el cronómetro. **Ver unidades/h** ordena por cantidad y muestra el ritmo por objeto desde un minuto activo, sin depender de precios de subasta.
 - En **Materiales**, **Ver recetas** aparece si el material es ingrediente de alguna receta del catálogo. Compara venderlo tal cual con fabricar y vuelve al mismo material sin perder la cantidad ingresada.
 - Con `/tf materiales navidad` puedes buscar huevo pequeño, sal de roca y nieve de temporada.
 - Para ver solo rutas de inicio, escribe `/tf catalogo inicial` y luego `/reload`. Vuelve con `/tf catalogo completo` y `/reload`. Se conserva tu historial.

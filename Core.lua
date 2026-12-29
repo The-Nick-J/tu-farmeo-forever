@@ -197,7 +197,7 @@ local paceValue, lootValue, goalLine, goalTrack, goalFill, pauseButton
 local effectsButton, volumeButton, volumePopup, volumeSlider, volumeReadout, goalButton, goalPopup
 local showSearch, openSpotMap
 local detailsOpen, hudTicker = false, nil
-local lootPager = {page=1, size=3}
+local lootPager = {page=1, size=3, byQuantity=false}
 local lastTopSample
 local lastSeconds, lastTotal, lastCoins, lastSkipped, lastPaused, lastPauseReason, personalSummary
 local function setTextIfChanged(label, text)
@@ -513,7 +513,7 @@ local function refreshTimer(force)
     status:SetTextColor(color[1], color[2], color[3])
     setTextIfChanged(status, state)
 
-    local paged = false
+    local paged, hasLoot = false, false
     if detailsOpen then
         local context = L("|cff9eb2c8RUTA E HISTORIAL|r\n%s\n%s\n%s"):format(
             addon.enemyNames.targetText(spot), spot.loot, personalSummary or "")
@@ -550,6 +550,19 @@ local function refreshTimer(force)
             end
             local count = #rows
             if count > 0 then
+                hasLoot = true
+                if lootPager.byQuantity then
+                    if lootPager.rankSource ~= rows then
+                        local ordered = {}
+                        for i, row in ipairs(rows) do ordered[i] = row end
+                        table.sort(ordered, function(a, b)
+                            if a.item.quantity ~= b.item.quantity then return a.item.quantity > b.item.quantity end
+                            return a.key < b.key
+                        end)
+                        lootPager.rankSource, lootPager.quantityRows = rows, ordered
+                    end
+                    rows = lootPager.quantityRows
+                end
                 local pages = math.ceil(count / lootPager.size)
                 lootPager.page = math.min(lootPager.page, pages)
                 local first = (lootPager.page - 1) * lootPager.size + 1
@@ -557,16 +570,28 @@ local function refreshTimer(force)
                 paged = pages > 1
                 lootPager.previous:SetEnabled(lootPager.page > 1)
                 lootPager.next:SetEnabled(lootPager.page < pages)
-                lines[#lines + 1] = L("\n|cff9eb2c8BOTÍN · %d–%d DE %d|r"):format(first, last, count)
+                lines[#lines + 1] = L(lootPager.byQuantity
+                    and "\n|cff9eb2c8POR CANTIDAD · %d–%d DE %d|r"
+                    or "\n|cff9eb2c8BOTÍN · %d–%d DE %d|r"):format(first, last, count)
+                if lootPager.byQuantity then
+                    lines[#lines + 1] = seconds < 60 and L("Unidades/h a partir de 1 min activo.")
+                        or (seconds < 300 and L("Ritmo preliminar · botín registrado / tiempo activo")
+                            or L("Ritmo de la sesión · botín registrado / tiempo activo"))
+                end
                 for i = first, last do
                     local item = rows[i].item
                     local name = type(item.link) == "string" and item.link:match("|h%[(.-)%]|h")
                     local source = item.source == "Auctionator" and "AH"
                         or (item.source == "vendedor" and L("vendedor"))
                         or (item.source == "sin venta" and L("sin venta")) or L("sin valorar")
-                    lines[#lines + 1] = ("%s ×%d · %s · %s"):format(
-                        lootNames.name(item.itemID) or name or (L("Objeto ") .. item.itemID), item.quantity,
-                        item.totalCopper > 0 and coinText(item.totalCopper, 11, true) or "—", source)
+                    name = lootNames.name(item.itemID) or name or (L("Objeto ") .. item.itemID)
+                    if lootPager.byQuantity then
+                        local pace = seconds >= 60 and L("%.1f u/h"):format(item.quantity * 3600 / elapsed) or "—"
+                        lines[#lines + 1] = ("%s ×%d · %s"):format(name, item.quantity, pace)
+                    else
+                        lines[#lines + 1] = ("%s ×%d · %s · %s"):format(name, item.quantity,
+                            item.totalCopper > 0 and coinText(item.totalCopper, 11, true) or "—", source)
+                    end
                 end
             elseif total.quantity == 0 then
                 lines[#lines + 1] = L("Aún no hay botín registrado.")
@@ -574,7 +599,7 @@ local function refreshTimer(force)
             text = table.concat(lines, "\n") .. "\n\n" .. context
         end
         if setTextIfChanged(details, text) or force then
-            local height = hudHeight + details:GetStringHeight() + 8 + (paged and 30 or 0)
+            local height = hudHeight + details:GetStringHeight() + 8 + (hasLoot and 30 or 0)
             if hud:GetHeight() ~= height then hud:SetHeight(height) end
         end
     elseif force then
@@ -583,6 +608,8 @@ local function refreshTimer(force)
     end
     lootPager.previous:SetShown(paged)
     lootPager.next:SetShown(paged)
+    lootPager.mode:SetShown(hasLoot)
+    setTextIfChanged(lootPager.mode, lootPager.byQuantity and L("Ver valor") or L("Ver unidades/h"))
 end
 
 local function stopHUDTicker()
@@ -801,6 +828,12 @@ local function buildHUD()
         lootPager.page = lootPager.page + 1
         refreshTimer(true)
     end)
+    lootPager.mode = hudButton(hud, L("Ver unidades/h"), 124, 264, 80, false, function()
+        lootPager.byQuantity = not lootPager.byQuantity
+        lootPager.page = 1
+        refreshTimer(true)
+    end)
+    lootPager.mode:Hide()
     lootPager.previous:Hide()
     lootPager.next:Hide()
     local close = CreateFrame("Button", nil, hud, "UIPanelCloseButton")
