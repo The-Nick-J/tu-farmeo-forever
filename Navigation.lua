@@ -265,13 +265,14 @@ local function favoriteKey(entry)
 end
 
 -- Filter the already ranked results without recalculating AH data while typing.
-function navigation.filterTop(entries, query, ratedOnly, evidence, favorites)
+function navigation.filterTop(entries, query, ratedOnly, evidence, favorites, zoneMap)
     local normalize = addon.catalog.normalize
     local words, filtered, rated = {}, {}, 0
     local counts = {all = 0, personal = 0, estimate = 0, favorites = 0}
     for word in normalize(query):gmatch("%S+") do words[#words+1] = word end
     for _, entry in ipairs(entries) do
-        local match = entry.total ~= nil or not ratedOnly
+        local match = (entry.total ~= nil or not ratedOnly)
+            and (zoneMap == nil or zoneMap ~= false and entry.spot.map == zoneMap)
         if match and #words > 0 then
             local spot = entry.spot
             local text = spot.searchText or normalize(table.concat({spot.name, spot.zone or "",
@@ -376,7 +377,9 @@ function navigation.setup(spots, ui, actions)
 
         badge(top, "top", "INV_Misc_Coin_01", 18, 14, 36)
         label(top, "GameFontNormalLarge", 64, -13, 430):SetText(L("Top farmeos"))
-        label(top, "GameFontHighlightSmall", 64, -36, 462):SetText(L("Compara rutas en solitario y elige qué farmear"))
+        local subtitle = label(top, "GameFontHighlightSmall", 64, -36, 353)
+        subtitle:SetMaxLines(1)
+        subtitle:SetText(L("Compara rutas en solitario y elige qué farmear"))
         accent(top, 18, 56, 518, 1, .21, .27, .35)
         local close = CreateFrame("Button", nil, top, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT", -4, -4)
@@ -437,6 +440,13 @@ function navigation.setup(spots, ui, actions)
         local refilter
         local evidence, evidenceTabs = "all", {}
         local favorites = actions.topFavorites or {}
+        local zoneOnly, currentZone = false, nil
+        local zones = {}
+        for _, spot in ipairs(spots) do if spot.map then zones[spot.map] = spot.zone end end
+        local function playerMap()
+            local id = safeMapCall(C_Map and C_Map.GetBestMapForUnit, "player")
+            return finite(id) and id > 0 and id % 1 == 0 and id or false
+        end
         local tabDefinitions = {
             {"all", L("Todas"), 18}, {"personal", L("Mi historial"), 149},
             {"estimate", L("Estimaciones"), 280}, {"favorites", L("Favoritas"), 411},
@@ -542,6 +552,12 @@ function navigation.setup(spots, ui, actions)
             searchBox:SetText("")
             searchBox:SetFocus()
         end)
+        local zoneButton = headerButton(L("Mi zona"), 110, 416, 14, function()
+            zoneOnly = not zoneOnly
+            currentZone = zoneOnly and playerMap() or nil
+            page = 1
+            refilter()
+        end)
         refilter = function()
             local query = searchBox:GetText() or ""
             local hasTerms, counts
@@ -563,7 +579,15 @@ function navigation.setup(spots, ui, actions)
                 if layoutTop then layoutTop() end
                 fitTop()
             end
-            results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence, favorites)
+            local zoneFilter
+            -- False means the map is unavailable; nil means no zone filter.
+            if zoneOnly then zoneFilter = currentZone or false end
+            results, ranked, hasTerms, counts = navigation.filterTop(allResults, query, ratedOnly, evidence, favorites, zoneFilter)
+            zoneButton:SetText(zoneOnly and L("Todas las zonas") or L("Mi zona"))
+            if zoneOnly then zoneButton:LockHighlight() else zoneButton:UnlockHighlight() end
+            subtitle:SetText(not zoneOnly and L("Compara rutas en solitario y elige qué farmear")
+                or not currentZone and L("Zona actual sin confirmar")
+                or L("Zona actual: %s"):format(zones[currentZone] or L("sin rutas en el catálogo")))
             visibleCount = #results
             results = navigation.groupTop(results, expandedGroups)
             source:SetText(evidence == "personal" and L("Mediciones en solitario · oro/h potencial")
@@ -577,7 +601,9 @@ function navigation.setup(spots, ui, actions)
             end
             placeholder:SetShown(query == "")
             clearSearch:SetEnabled(query ~= "")
-            empty:SetText(material and (L("No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales."))
+            empty:SetText(zoneOnly and (not currentZone and L("No se pudo leer tu zona.\nEspera a que cargue el mapa o pulsa Todas las zonas.")
+                or L("No hay rutas de esta zona con esos filtros.\nPrueba otro filtro o pulsa Todas las zonas."))
+                or material and (L("No hay rutas de combate con estos filtros.\nConsulta las rutas del objeto en Materiales."))
                 or evidence == "personal" and (hasTerms
                     and L("No hay sesiones tuyas para esta búsqueda.\nPrueba otra zona o cambia a Todas.")
                     or L("Todavía no hay sesiones tuyas elegibles.\nPrueba Estimaciones para elegir una ruta y medirla."))
@@ -832,6 +858,13 @@ function navigation.setup(spots, ui, actions)
             if elapsed < .35 then return end
             elapsed = 0
             if market.poll then market.poll() end
+            if zoneOnly then
+                local observed = playerMap()
+                if observed ~= currentZone then
+                    currentZone, page = observed, 1
+                    refilter()
+                end
+            end
             local current = playerLevel()
             local _, _, currentSessionRevision = actions.combatHistory()
             if followPlayer and current ~= level and not levelBox:HasFocus() then
@@ -846,6 +879,7 @@ function navigation.setup(spots, ui, actions)
             for _, row in ipairs(rows) do hover.hide(row) end
         end)
         top:SetScript("OnShow", guard(L("Abrir Top farmeos"), function()
+            if zoneOnly then currentZone = playerMap() end
             if resumeTop then
                 resumeTop = nil
                 refresh()

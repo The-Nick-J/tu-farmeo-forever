@@ -70,6 +70,30 @@ local function press(parent, caption)
     end
     error("missing button: "..caption)
 end
+-- Use the actual Top entry point and simulate travel during an open search.
+local originalMap, originalLevelForZone = C_Map.GetBestMapForUnit, UnitLevel
+local activeMap = 1418
+C_Map.GetBestMapForUnit = function() return activeMap end
+UnitLevel = function() return 50 end
+SlashCmdList.TUFARMEOFOREVER("top badlands")
+local top = assert(TuFarmeoForeverTop)
+assert(textUnder(top,"sectores"))
+local normalRank, rankCalls = addon.navigation.rank, 0
+addon.navigation.rank = function(...) rankCalls=rankCalls+1; return normalRank(...) end
+press(top,"Mi zona")
+assert(textUnder(top,"Zona actual:") and textUnder(top,"sectores"))
+assert(rankCalls==0 and TuFarmeoForeverTopSearch:GetText()=="badlands")
+activeMap=1441
+top.scripts.OnUpdate(top,1)
+assert(not textUnder(top,"sectores") and textUnder(top,"No hay rutas de esta zona"))
+activeMap=nil
+top.scripts.OnUpdate(top,1)
+assert(textUnder(top,"Zona actual sin confirmar") and not textUnder(top,"sectores"))
+press(top,"Todas las zonas")
+assert(textUnder(top,"sectores") and TuFarmeoForeverTopSearch:GetText()=="badlands")
+addon.navigation.rank = normalRank
+UnitLevel, C_Map.GetBestMapForUnit = originalLevelForZone, originalMap
+SlashCmdList.TUFARMEOFOREVER("materiales 4306")
 local resolve = addon.materialsUI.resolveMaterial
 assert(resolve(" PAÑO de seda ")[1]==4306 and resolve("silk cloth")[1]==4306 and resolve("4306")[1]==4306)
 assert(resolve("Cuero mediano")[1]==2319 and not resolve("Paño") and not resolve("0"))
