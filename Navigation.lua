@@ -331,6 +331,37 @@ local function journalMoney(value)
     return table.concat(parts, "  ")
 end
 
+-- Plain text on purpose: no hyperlinks, player identity, or live repricing.
+function navigation.journalSummary(entry, spotName)
+    local r = addon.session.recap(entry)
+    if not r then return end
+    local function amount(value)
+        return value and L("%.4f oro"):format(value / 10000) or L("n/d")
+    end
+    local function clean(value)
+        return (value:gsub("[|%c]", ""))
+    end
+    local duration = r.seconds and math.floor(r.seconds)
+    local active = duration and ("%d:%02d"):format(math.floor(duration/60), duration%60) or L("n/d")
+    local lines = {
+        L("Tu Farmeo Forever · %s"):format(clean(spotName or L("Ruta no disponible"))),
+        L("Tiempo activo: %s"):format(active) .. (r.partial and " · " .. L("Registro parcial") or ""),
+        L("Monedas recogidas") .. ": " .. amount(r.coins),
+        L("Valor de vendedor al guardar") .. ": " .. amount(r.vendor),
+        L("Subasta neta (estimada)") .. ": " .. amount(r.auction),
+        L("Valor al terminar; no son ventas confirmadas."),
+    }
+    local loot = journalLoot(entry)
+    if #loot > 0 then
+        lines[#lines + 1] = L("Botín destacado (%d de %d)"):format(math.min(3,#loot), #loot)
+        for i = 1, math.min(3, #loot) do
+            local item = loot[i]
+            lines[#lines + 1] = ("%s ×%d"):format(clean(item.name),item.quantity)
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
 local function badge(parent, key, fallback, x, y, size)
     if addon.icon and addon.icons and addon.icons[key] then return addon.icon(parent, key, x, y, size) end
     local texture = parent:CreateTexture(nil, "ARTWORK")
@@ -1078,12 +1109,60 @@ function navigation.setup(spots, ui, actions)
                     actions.map(selectedSpot)
                 end
             end)
+            local copyPanel, copyBox, copyValue
+            local copyButton = button(journal,L("Copiar resumen"),162,364,16,function()
+                if not selectedRow or not selectedRow.record then return end
+                local summary = navigation.journalSummary(selectedRow.record.entry, selectedRow.spotName)
+                if not summary then return end
+                if not copyPanel then
+                    copyPanel = panel(journal, 500, 292, "TuFarmeoForeverJournalCopy")
+                    copyPanel:SetFrameStrata("DIALOG")
+                    copyPanel:SetFrameLevel((journal:GetFrameLevel() or 1) + 12)
+                    copyPanel:SetPoint("CENTER")
+                    copyPanel:SetBackdropColor(.045,.055,.073,1)
+                    copyPanel:SetBackdropBorderColor(.29,.34,.43)
+                    copyPanel:EnableMouse(true)
+                    copyPanel:SetClampedToScreen(true)
+                    label(copyPanel,"GameFontNormalLarge",16,-12,460):SetText(L("Resumen de la sesión"))
+                    label(copyPanel,"GameFontHighlightSmall",16,-37,460):SetText(L("Ctrl+C o Cmd+C para copiar. No se envía nada al chat."))
+                    local scroll = CreateFrame("ScrollFrame",nil,copyPanel,"UIPanelScrollFrameTemplate")
+                    scroll:SetPoint("TOPLEFT",16,-62)
+                    scroll:SetPoint("BOTTOMRIGHT",-36,48)
+                    copyBox = CreateFrame("EditBox","TuFarmeoForeverJournalCopyText",scroll)
+                    copyBox:SetSize(440,220)
+                    copyBox:SetMultiLine(true)
+                    copyBox:SetFontObject(GameFontHighlight)
+                    copyBox:SetAutoFocus(false)
+                    scroll:SetScrollChild(copyBox)
+                    copyBox:SetScript("OnEscapePressed",function() copyPanel:Hide() end)
+                    copyBox:SetScript("OnTextChanged",function(box,userInput)
+                        if userInput and copyValue then
+                            box:SetText(copyValue)
+                            box:HighlightText()
+                        end
+                    end)
+                    copyPanel:SetScript("OnHide",function()
+                        copyBox:ClearFocus()
+                        copyValue = nil
+                        copyBox:SetText("")
+                    end)
+                    button(copyPanel,L("Cerrar"),88,396,12,function() copyPanel:Hide() end)
+                    journal:HookScript("OnHide",function() copyPanel:Hide() end)
+                end
+                copyValue = summary
+                copyBox:SetText(summary)
+                copyPanel:Show()
+                copyBox:SetFocus()
+                copyBox:HighlightText()
+            end)
             local function showLoot(row)
+                if copyPanel then copyPanel:Hide() end
                 if selectedRow then selectedRow:UnlockHighlight() end
                 selectedRow = row and row.record and row or nil
                 if selectedRow then selectedRow:LockHighlight() end
                 local record = row and row.record
                 filterButton:SetEnabled(record ~= nil)
+                copyButton:SetShown(record ~= nil)
                 selectedSpot = row and row.spot
                 local materialID = record and record.entry.materialID
                 selectedMaterial = materialID and addon.materials.name(materialID) and materialID or nil

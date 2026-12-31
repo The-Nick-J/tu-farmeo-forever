@@ -20,6 +20,12 @@ end
 
 function methods:RegisterEvent(event) self.events[event] = true end
 function methods:SetScript(event, callback) self.scripts[event] = callback end
+function methods:SetFocus() self.focused=true end
+function methods:ClearFocus() self.focused=false end
+function methods:HookScript(event, callback)
+    local old = self.scripts[event]
+    self.scripts[event] = function(...) if old then old(...) end; callback(...) end
+end
 function methods:SetText(text) self.text = text; self.textWrites = (self.textWrites or 0) + 1 end
 function methods:GetText() return self.text end
 function methods:GetName() return self.name end
@@ -412,6 +418,18 @@ local function visibleExact(text)
         if element:IsShown() and element:GetText() == text then return element end
     end
 end
+local copy = assert(visibleExact("Copiar resumen"))
+copy.scripts.OnClick(copy)
+local copyPanel, copyText = assert(TuFarmeoForeverJournalCopy), assert(TuFarmeoForeverJournalCopyText)
+local savedSummary = copyText:GetText()
+assert(copyPanel:IsShown() and copyText.focused)
+assert(savedSummary:find("Tiempo activo: 10:10",1,true))
+assert(savedSummary:find("Monedas recogidas: 1.0000 oro",1,true))
+assert(savedSummary:find("Subasta neta (estimada): 2.3456 oro",1,true))
+assert(savedSummary:find("Registro parcial",1,true) and savedSummary:find("Tela del águila ×3",1,true))
+assert(not savedSummary:find("|",1,true) and not savedSummary:find("test-character",1,true))
+copyText.scripts.OnEscapePressed(copyText)
+assert(not copyPanel:IsShown() and not copyText.focused and copyText:GetText()=="")
 local first = assert(visibleExact("Tela del águila"))
 local second = assert(visibleExact("Tela del oso"))
 local unitText = "~ 78|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:1:0|t  19|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:1:0|t"
@@ -424,6 +442,8 @@ price = 97500
 auctionUpdate()
 SlashCmdList.TUFARMEOFOREVER("historial")
 assert(visibleExact(unitText) and latest.loot.variantA.totalCopper == 23456)
+copy.scripts.OnClick(copy)
+assert(copyText:GetText()==savedSummary, "copy must not use the new auction price")
 for _, row in ipairs(journal.children) do
     if type(row.record) == "table" and row.record.entry == older then
         assert(containsText(row, "10:10") and containsText(row, "Muertes 2"))
@@ -431,7 +451,12 @@ for _, row in ipairs(journal.children) do
     end
 end
 assert(visibleExact("Sin detalle de objetos para esta sesión."))
+assert(not copyPanel:IsShown() and copyText:GetText()=="")
+copy.scripts.OnClick(copy)
+assert(not copyText:GetText():find("Tela del águila",1,true))
+journal:Hide()
+assert(not copyPanel:IsShown() and not copyText.focused)
 TuFarmeoForeverDB.sessions[easy.id] = nil
 SlashCmdList.TUFARMEOFOREVER("historial")
-assert(visibleExact("Todavía no hay sesiones guardadas."))
+assert(visibleExact("Todavía no hay sesiones guardadas.") and not visibleExact("Copiar resumen"))
 print("OK: historial por sesión, variantes y precios guardados tras un escaneo")

@@ -32,6 +32,7 @@ El precio de subasta es una estimación: el addon no puede saber si un objeto se
 
 - En **Top**, **Mi historial** ordena por oro/h potencial de sesiones propias en solitario. **Estimaciones** muestra el valor por baja sin inventar bajas/h. Abre **Ver sectores** para comparar los campamentos de Tierras Inhóspitas sin mezclarlos. Las pestañas mantienen tu búsqueda.
 - En **Top**, compara primero las rutas con más evidencia. El oro por hora depende de tu ritmo y de los precios del último escaneo.
+- En **Historial**, **Copiar resumen** prepara texto de la sesión seleccionada con tiempo activo, monedas, valores potenciales al guardar y botín destacado. No publica nada en el chat.
 - En **Top farmeos**, **Mi zona** limita la lista al mapa donde estás, sin borrar tu búsqueda ni cambiar el farmeo activo. **Todas las zonas** vuelve a mostrar opciones globales.
 - En el HUD ampliado, **Detalles** muestra todo el botín, incluso el que aún no tiene precio. Usa **Botín anterior/siguiente** para recorrerlo sin parar el cronómetro. **Ver unidades/h** ordena por cantidad y muestra el ritmo por objeto desde un minuto activo, sin depender de precios de subasta.
 - En **Materiales**, **Ver recetas** aparece si el material es ingrediente de alguna receta del catálogo. Compara venderlo tal cual con fabricar y vuelve al mismo material sin perder la cantidad ingresada.
