@@ -35,6 +35,7 @@ end
 function methods:GetText() return self.text end
 function methods:GetName() return self.name end
 function methods:GetStringHeight() return 12 end
+function methods:GetStringWidth() return #(self:GetText() or "") * 6 end
 function methods:SetSize(width, height) self.width, self.height = width, height end
 function methods:SetHeight(height) self.height = height end
 function methods:SetAlpha(alpha) self.alpha = alpha end

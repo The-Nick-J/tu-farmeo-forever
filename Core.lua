@@ -482,11 +482,12 @@ local function refreshTimer(force)
     if saved and total.best then
         state = L("Guardada · Mejor recompensa potencial ") .. coinText(total.best, 12, true) .. (partial and L(" · Parcial") or "")
     end
-    local goalText, progress
+    local goalText, progress, itemGoalCount, itemGoalTarget, goalIsGold
     if saved then
         local g=result.goal
         if g then
             if g.kind=="gold" then
+                goalIsGold = true
                 goalText=L("Meta · %.1f / %.1f oro estimado"):format(g.count/10000,g.target/10000)
             else
                 local name=addon.materials.name(g.itemID) or lootNames.name(g.itemID) or type(g.name)=="string" and g.name or (L("Objeto ")..g.itemID)
@@ -495,12 +496,46 @@ local function refreshTimer(force)
             progress=g.count/g.target
         end
     elseif db.goalGoldCopper then
+        goalIsGold = true
         goalText = L("Meta · %.1f / %.1f oro estimado"):format(copper / 10000, db.goalGoldCopper / 10000)
         if db.goalGoldCopper > 0 then progress = copper / db.goalGoldCopper end
     elseif db.goalItemID then
         local count = total and total.lootByID and total.lootByID[db.goalItemID] or 0
         goalText = L("Meta · %d / %d %s"):format(count, db.goalItemCount or 0, addon.materials.name(db.goalItemID) or lootNames.name(db.goalItemID) or db.goalItemName or "")
-        if (db.goalItemCount or 0) > 0 then progress = count / db.goalItemCount end
+        if (db.goalItemCount or 0) > 0 then
+            itemGoalCount, itemGoalTarget = count, db.goalItemCount
+            progress = count / db.goalItemCount
+        end
+    end
+    local goalHint, reached
+    if progress and (total or saved) then
+        reached = progress >= 1
+        if reached then
+            goalHint = goalIsGold and L("Estimación en meta") or L("Meta cumplida")
+        elseif itemGoalTarget and total then
+            local remaining = itemGoalTarget - itemGoalCount
+            -- Use only captured units and active time, never prices or shares of another run.
+            local minutes = not paused and total.available and total.skipped == 0
+                and seconds >= 300 and itemGoalCount >= 3 and math.ceil(remaining * elapsed / itemGoalCount / 60)
+            goalHint = L("Faltan %d u."):format(remaining)
+            if minutes and minutes <= 1440 then
+                goalHint = L("Faltan %d u. · ~%s activos"):format(remaining,
+                    minutes >= 60 and L("%dh %02dm"):format(math.floor(minutes / 60), minutes % 60)
+                    or L("%d min"):format(minutes))
+            end
+        end
+    end
+    setTextIfChanged(hud.goalHint, goalHint or "")
+    local hintWidth = goalHint and hud.goalHint:GetStringWidth() or nil
+    local goalWidth = hintWidth and math.max(150, 360 - hintWidth) or 372
+    if goalLine:GetWidth() ~= goalWidth then goalLine:SetWidth(goalWidth) end
+    hud.goalHint:SetShown(goalHint ~= nil)
+    if reached then
+        hud.goalHint:SetTextColor(.45, .86, .72)
+        goalFill:SetColorTexture(.33, .76, .61, 1)
+    else
+        hud.goalHint:SetTextColor(.81, .87, .94)
+        goalFill:SetColorTexture(.91, .67, .31, 1)
     end
     setTextIfChanged(goalLine, goalText or (saved and (db.hudCompact and L("Amplía para revisar el botín en Historial.") or L("Revisa el botín en Historial.")) or
         total and (hourly and (db.hudCompact and L("Oro/h incluye botín aún sin vender.")
@@ -815,6 +850,10 @@ local function buildHUD()
     goalLine = makeLabel(hud, "GameFontHighlightSmall", 16, -231, 372)
     goalLine:SetMaxLines(1)
     goalLine:SetTextColor(.68, .72, .80)
+    hud.goalHint = makeLabel(hud, "GameFontHighlightSmall", 16, -231, 372)
+    hud.goalHint:SetJustifyH("RIGHT")
+    hud.goalHint:SetMaxLines(1)
+    hud.goalHint:Hide()
     goalTrack = plate(16, 248, 372, 3, .15, .18, .24)
     goalFill = plate(16, 248, 1, 3, .91, .67, .31)
     goalFill:SetDrawLayer("ARTWORK")
@@ -1038,6 +1077,7 @@ local function buildHUD()
         place(status, 16, compact and 140 or 197)
         place(hud.topSampleLine, 16, compact and 154 or 211)
         place(goalLine, 16, compact and 169 or 231)
+        place(hud.goalHint, 16, compact and 169 or 231)
         place(goalTrack, 16, compact and 182 or 248)
         place(goalFill, 16, compact and 182 or 248)
         local function action(widget, x)
